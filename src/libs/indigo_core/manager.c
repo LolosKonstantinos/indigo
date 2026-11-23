@@ -83,6 +83,7 @@ int *thread_manager(MANAGER_ARGS *args)
     PACKET_HANDLER_ARGS *handler_args = NULL;
 
     // for the event handling
+    QUEUE *queue = NULL;
     QNODE *qnode = NULL;
     QUEUE *ui_queue = NULL;
 
@@ -113,8 +114,17 @@ int *thread_manager(MANAGER_ARGS *args)
     free(args);
     args = NULL;
 
+    queue = malloc(sizeof(QUEUE));
+    if (!queue) {
+        *process_return = INDIGO_ERROR_NOT_ENOUGH_MEMORY_ERROR;
+        goto cleanup;
+    }
+    ret = init_queue(queue);
+    if (ret) {
+        *process_return = ret;
+        goto cleanup;
+    }
     pthread_mutex_lock(ui_mutex);
-
 
     flag = create_event_flag();
     if (flag == NULL) {
@@ -331,6 +341,89 @@ int *thread_manager(MANAGER_ARGS *args)
             goto cleanup;
         }
 
+        //check if there are any tasks in the queue
+        qnode = queue_peek(queue);
+        if (qnode) {
+            switch (qnode->type) {
+
+                case QET_FILE_SENDING_RESPONSE: {
+                    /*
+                     *The user decided that they want to receive this file.
+                     * We send the affirmative response and tell the packet handler to start a server session
+                     */
+
+                    //note that Q_FILE_SENDING_REQUEST and fwd_fsr_t are the SAME thing
+                    //note that Q_FILE_SENDING_RESPONSE and session_id_t are the SAME thing
+                    remote_device_t *found_rdev = NULL;
+                    Q_FILE_SENDING_RESPONSE *session_id = qnode->data;
+                    fwd_fsr_t *found_fsr = NULL;
+                    fwd_fsr_t *prev_fsr = NULL;
+
+                    ducktable_lock(device_table);
+
+                    ret = ducktable_access(device_table, (char *)session_id->pk, (void **)&found_rdev);
+                    if (ret == 0) {
+                        ducktable_unlock(device_table);
+                        break;
+                    }
+                    //check if the serial. It should not be in the set yet
+                    if (is_in_set(found_rdev->fid_set,session_id->serial)) {
+                        ducktable_unlock(device_table);
+                        break;
+                    }
+
+                    //find the fsr that is stored
+                    for (fwd_fsr_t *tmp_fsr = found_rdev->fsr_list; tmp_fsr != NULL; tmp_fsr = tmp_fsr->next) {
+                        //we don't remove once we find since we don't know if the operation will be successful.
+                        //we just store the previous node.
+                        prev_fsr = tmp_fsr;
+                        if (tmp_fsr->serial == session_id->serial) {
+                            found_fsr = tmp_fsr;
+                            //remove the fsr from the linked list
+                            if (prev_fsr == NULL) {
+                                found_rdev->fsr_list = found_fsr->next;
+                                break;
+                            }
+                            prev_fsr->next = found_fsr->next;
+                            found_fsr->next = NULL;
+                            break;
+                        }
+                    }
+                    //I know we checked but I have trust issues
+                    if (found_fsr == NULL) {
+                        ducktable_unlock(device_table);
+                        break;
+                    }
+
+                    //give the fsr to the packet handler
+                    ret = queue_push(handler_args->queue, found_fsr,QET_SESSION_START);
+                    if (ret) {
+                        //put the fsr where we found it
+                        if (prev_fsr == NULL) {
+                            found_rdev->fsr_list = found_fsr;
+                        }
+                        else {
+                            found_fsr->next = prev_fsr->next;
+                            prev_fsr->next = found_fsr;
+                        }
+                        ducktable_unlock(device_table);
+                        *process_return = INDIGO_ERROR_NOT_ENOUGH_MEMORY_ERROR;
+                        log_error("[thread_manager] queue_push() failed to push session start node to packet handler");
+                        goto cleanup;
+                    }
+
+                    ducktable_unlock(device_table);
+                    break;
+                }
+                default:
+                    break;
+            }
+            free(qnode->data);
+            free(qnode);
+            qnode = NULL;
+        }
+
+
         ///////////////////////////////////
         //  update live data_structures  //
         ///////////////////////////////////
@@ -349,7 +442,7 @@ int *thread_manager(MANAGER_ARGS *args)
             ducktable_lock(device_table);
             ret = new_ducktable_iterator(device_table, &ducktable_iterator);
             if (ret && !ducktable_iterator) {
-                log_warn("[packet_handler_thread] failed to create xsr iterator");
+                log_warn("[packet_handler_thread] failed to create ducktable iterator");
                 // TODO: enter low memory state
             }
 
@@ -368,7 +461,6 @@ int *thread_manager(MANAGER_ARGS *args)
             free_ducktable_iterator(&ducktable_iterator);
             ducktable_unlock(device_table);
         }
-
 
     }
 

@@ -32,11 +32,15 @@ SOFTWARE.
 #include <locale.h>
 #include <signal.h>
 #include <stdio.h>
+#include <diplomat.h>
+#include <indigo_args.h>
 
 #ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #endif
+
+static int register_arguments(void);
 
 int main(int argc, char *argv[])
 {
@@ -62,6 +66,9 @@ int main(int argc, char *argv[])
     indigo_plugin_t **plugins = NULL;
     size_t plugin_count = 0;
 
+    diplomat_out_option_t *options = NULL;
+    size_t option_count = 0;
+
 
     logger_init();
     log_file = load_log_file();
@@ -70,8 +77,24 @@ int main(int argc, char *argv[])
     }
     log_add_fp(log_file, LOG_TRACE);
 
-    if (sodium_init() == -1)
-        return INDIGO_ERROR_SODIUM_ERROR;
+    if (register_arguments())
+    {
+        log_fatal("[main] register_arguments() failed to register command line arguments\n");
+        return -1;
+    }
+
+    if (diplomat_argue(argc, argv, &options, &option_count)) {
+        log_fatal("[main] diplomat_argue() failed to parce command line arguments\n");
+        return -1;
+    }
+
+    //handle the command like input
+    for (int i = 0; i < option_count; i++) {
+
+    }
+
+
+    if (sodium_init() == -1) return INDIGO_ERROR_SODIUM_ERROR;
 
 #ifdef _WIN32
     ret = WSAStartup(MAKEWORD(2, 2), &wsaData);
@@ -182,4 +205,80 @@ int main(int argc, char *argv[])
 #endif
 
     pthread_exit(NULL);
+}
+
+int register_arguments(void)
+{
+    int i = 0;
+    //create and load all flags and commands
+
+    //load all short flags
+    while (indigo_short_flags[i] != '\0') {
+        char flag_type = indigo_short_alias_table[i] ? DIPLOMAT_OPTION_FULL_FLAG : DIPLOMAT_OPTION_SHORT_FLAG;
+
+        diplomat_add_option(indigo_short_flag_descriptions[i],
+            indigo_short_alias_table[i],
+            indigo_short_flags[i],
+            flag_type,
+            indigo_short_flag_types[i],
+            NULL);
+        i++;
+    }
+
+    //load the long flags
+    i = 0;
+    while (indigo_long_flags[i] != NULL) {
+        diplomat_add_option(indigo_long_flag_descriptions[i],
+            indigo_long_flags[i],
+            '\0',
+            DIPLOMAT_OPTION_LONG_FLAG,
+            indigo_long_flag_types[i],
+            NULL);
+        ++i;
+    }
+
+    //load the commands
+    i = 0;
+    while (indigo_commands[i] != NULL) {
+        diplomat_add_option(indigo_command_descriptions[i],
+            indigo_commands[i],
+            '\0',
+            DIPLOMAT_OPTION_COMMAND,
+            indigo_command_types[i],
+            NULL);
+        ++i;
+    }
+
+    //now load the rules
+    for (int j = 0; j<indigo_dependent_rule_count; j++) {
+        diplomat_add_rule(DIPLOMAT_RULE_DEPENDENT,
+                        indigo_dependent_args[j][0].long_name,
+                        indigo_dependent_args[j][0].short_name,
+                        indigo_dependent_args[j][1].long_name,
+                        indigo_dependent_args[j][2].short_name);
+    }
+
+    for (int j = 0; j<indigo_dependent_command_rule_count; j++) {
+        diplomat_add_rule(DIPLOMAT_RULE_DEPENDENT,
+                        indigo_dependent_command_args[j][0].long_name,
+                        indigo_dependent_command_args[j][0].short_name,
+                        indigo_dependent_command_args[j][1].long_name,
+                        indigo_dependent_command_args[j][2].short_name);
+    }
+
+    for (int j = 0; j < indigo_incomplete_args_count; j++) {
+        diplomat_add_rule(DIPLOMAT_RULE_INCOMPLETE,
+            indigo_incomplete_args[j].long_name,
+            indigo_incomplete_args[j].short_name,
+            NULL, '\0');
+    }
+
+    i = 0;
+    while (indigo_incomplete_commands[i] != NULL) {
+        diplomat_add_rule(DIPLOMAT_RULE_INCOMPLETE,
+            indigo_incomplete_commands[i],'\0',
+            NULL, '\0');
+    }
+
+    return 0;
 }

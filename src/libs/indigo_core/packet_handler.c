@@ -107,11 +107,12 @@ int *packet_handler_thread(PACKET_HANDLER_ARGS *args)
 
     int *process_return = NULL;
 
-    // allocate memory for the return value
+
     if (errno) {
         // this is here because clangd is crying again
         // says I must remove errno.h
     }
+    // allocate memory for the return value
     process_return = malloc(sizeof(int));
     if (process_return == NULL) {
         set_event_flag(args->flag, EF_TERMINATION);
@@ -235,8 +236,8 @@ int *packet_handler_thread(PACKET_HANDLER_ARGS *args)
                         log_debug("[packet_handler_thread] received file sending response, creating client session...");
                         if (packet->magic_number != MAGIC_NUMBER_2)
                             break;
-                        ret = create_client_session(packet, packet_info, dev_table, server_session_table,
-                                                    args->send_queue, args->send_flag);
+                        ret = create_client_session(packet, packet_info, dev_table, server_session_table, args->send_queue,
+                                                    args->send_flag);
                         if (ret<0) {
                             *process_return = ret;
                             log_fatal("[packet_handler_thread] failed to create client session | "
@@ -306,15 +307,41 @@ int *packet_handler_thread(PACKET_HANDLER_ARGS *args)
             }
             else if (node->type == QET_EXPECT_SEND_RESPONSE) {
                 log_debug("[packet_handler_thread] received expect send response via queue");
+                char id[crypto_sign_PUBLICKEYBYTES];
                 Q_EXPECT_SEND_RESPONSE *qe = node->data;
-                // we sent a request to send a file, and we expect a response to that request
+
                 memset(&session, 0, sizeof(server_session_t));
-                memcpy(&(session.session_id), &(qe->session_id), sizeof(session_id_t));
+
+                memcpy(id,qe->id, crypto_sign_PUBLICKEYBYTES);
+
+                ducktable_lock(dev_table);
+
+                ret = ducktable_access(dev_table, id, (void **)&found_rdev);
+                if (ret == 0) {
+                    ducktable_unlock(dev_table);
+                    continue;
+                }
+                if (ret < 0) {
+                    ducktable_unlock(dev_table);
+                    goto cleanup;
+                }
+
+                session.session_id.serial = set_get_lowest_not_in_set(found_rdev->fid_set);
+                ret = set_add(found_rdev->fid_set, session.session_id.serial);
+                if (ret) {
+                    ducktable_unlock(dev_table);
+                    continue;
+                }
+
+                ducktable_unlock(dev_table);
+
+                // we sent a request to send a file, and we expect a response to that request
+                memcpy(&(session.session_id.pk), id, crypto_sign_PUBLICKEYBYTES);
                 session.file = qe->file;
-                clock_gettime(CLOCK_REALTIME, &(session.timestamp));
+                clock_gettime(CLOCK_MONOTONIC, &(session.timestamp));
                 session.total_packet_count = 0;
                 session.status_flags |= SESSION_FLAG_CLIENT_FILE;
-                log_debug("[packet_handler_thread] expecting response for %llu", qe->session_id.serial);
+                log_debug("[packet_handler_thread] expecting response for %llu", session.session_id.serial);
                 free(node->data);
                 destroy_qnode(node);
                 node = NULL;
@@ -629,13 +656,14 @@ int create_server_session(Q_FILE_SENDING_REQUEST *fwd, ducktable_t *dev_table, d
     packet = NULL;
 
     // create expected file packets
-    clock_gettime(CLOCK_REALTIME, &(session.timestamp));
+    clock_gettime(CLOCK_REALTIME, &session.start_time_realtime);
+    clock_gettime(CLOCK_MONOTONIC, &(session.timestamp));
+    session.start_time_monotonic = session.timestamp;
+    session.end_time_monotonic = session.timestamp;
     session.total_packet_count = (uint64_t)ceil((double)(fwd->file_size) / (double)(1 << 10));
     session.packets_writen = 0;
     session.last_chunk = 0;
     session.missing_range_ll = NULL;
-    session.start_time = time(NULL);
-    session.end_time = 0;
     session.bytes_moved = 0;
     session.ip = fwd->addr;
     session.status_flags = SESSION_FLAG_ACTIVE;
@@ -663,11 +691,26 @@ int create_client_session(const packet_t *const packet, const packet_info_t *con
     // we calculate the send key
     // tell the sending thread to start sending the file
     int ret;
+    server_session_t session;
     remote_device_t rdev;
     Q_SEND_FILE *queue_node_data = NULL;
     session_id_t session_id;
+    file_sending_response_data_t *file_sending_response_data = (file_sending_response_data_t *)packet->data;
+
+    memcpy(session_id.pk, packet->id, crypto_sign_PUBLICKEYBYTES);
+    session_id.serial = ((file_sending_response_data_t *)(packet->data))->serial;
+
+    ret = ducktable_access(session_table, (char *)&session_id, (void **)&session);
+    if (ret == 0) {
+        return 1;
+    }
+    if (ret < 0) {
+        return -1;
+    }
+    if (session.status_flags != SESSION_FLAG_CLIENT_FILE) return 1;
 
     // check if the peer is in the device tree (if they are not, we shouldn't create a session)
+    ducktable_lock(dev_table);
     ret = ducktable_retrieve(dev_table, (char *)(packet->id),(char *)&rdev);
     if (ret == 0) {
         log_error("[create_client_session] device not found");
@@ -678,28 +721,31 @@ int create_client_session(const packet_t *const packet, const packet_info_t *con
         return 1;
     }
 
-    // add an expected file packet (xfp) for this session
-    memcpy(&(session_id.pk), packet->id, crypto_sign_PUBLICKEYBYTES);
-    session_id.serial = ((file_sending_response_data_t *)(packet->data))->serial;
-
     queue_node_data = malloc(sizeof(Q_SEND_FILE));
     if (queue_node_data == NULL) {
         log_error("[create_client_session] malloc failed");
         return -1;
     }
-    // TODO: we have stored a file pointer somewhere
-    queue_node_data->af.session_serial = ((file_sending_response_data_t *)(packet->data))->serial;
-    queue_node_data->af.packet_counter = 0;
-    queue_node_data->af.file = NULL;
-    queue_node_data->af.is_completed = 0;
-    clock_gettime(CLOCK_REALTIME, &(queue_node_data->af.start_time_realtime));
-    clock_gettime(CLOCK_MONOTONIC, &(queue_node_data->af.start_time_monotonic));
-    queue_node_data->af.end_time_monotonic = queue_node_data->af.start_time_monotonic;
-    queue_node_data->af.timestamp = queue_node_data->af.start_time_monotonic;
 
-    randombytes_buf(queue_node_data->af.nonce, crypto_aead_xchacha20poly1305_ietf_NPUBBYTES);
+    queue_node_data->tk = rdev.session_keys->tk;
+    ducktable_unlock(dev_table);
+
+    memcpy(&(queue_node_data->session_id), &session_id, sizeof(session_id_t));
+    queue_node_data->active_file.session_serial = session_id.serial;
+    queue_node_data->active_file.packet_counter = 0;
+    queue_node_data->active_file.is_completed = 0;
+    clock_gettime(CLOCK_REALTIME, &(queue_node_data->active_file.start_time_realtime));
+    clock_gettime(CLOCK_MONOTONIC, &(queue_node_data->active_file.start_time_monotonic));
+    queue_node_data->active_file.end_time_monotonic = queue_node_data->active_file.start_time_monotonic;
+    queue_node_data->active_file.timestamp = queue_node_data->active_file.start_time_monotonic;
+
+    randombytes_buf(queue_node_data->active_file.nonce, crypto_aead_xchacha20poly1305_ietf_NPUBBYTES);
     queue_node_data->port = PORT;
-    memcpy(queue_node_data->id, packet->id, crypto_sign_PUBLICKEYBYTES);
+    queue_node_data->ip = packet_info->address.sin_addr.s_addr;
+
+    queue_node_data->active_file.file = session.file;
+
+    ducktable_remove(session_table, (char *)&session_id);
 
     ret = queue_push(send_queue, queue_node_data, QET_SEND_FILE);
     if (ret != 0) {
@@ -1230,8 +1276,8 @@ int file_sending_request_routine(packet_t *packet, packet_info_t *packet_info, d
 {
     // we need permission to proceed, so we push it to the manager to handle
     // tell the interface (ui via queue), the interface will ask the user
-    // if the user agrees, we send back a response containing the preferred session serial
-    // number if it gets accepted we receive a session_t struct via queue, and store an expected
+    // if the user agrees, we send back a response containing the session serial
+    // if it gets accepted we receive a session_t struct via queue, and store an expected
     // file packet
     int ret;
     remote_device_t rdev;
@@ -1261,55 +1307,65 @@ int file_sending_request_routine(packet_t *packet, packet_info_t *packet_info, d
 
 
     ducktable_lock(dev_table);
-    if (ducktable_access(dev_table, (char *)packet->id, (void **)&found_rdev)) {
-        if (is_in_set(found_rdev->fid_set, data->serial)) {
-            free(fsr);
-            fsr = NULL;
-            ducktable_unlock(dev_table);
-            return 1;
-        }
-        fsr->serial = data->serial;
-        set_add(found_rdev->fid_set, (int64_t)data->serial);
-
-        if (found_rdev->dev_state_flag & KNOWN_KEY_STATUS_TOO_GOOD) {
-            // in this case and this case only the user has specified
-            // that this peer does not need approval
-            ducktable_unlock(dev_table);
-            ret = create_server_session(fsr, dev_table, session_table, signing_keys->public, sockets, flag);
-            if (ret) {
-                // todo: create_server_session() uses send_packet() and returns its errors
-                // todo: do more complex error handling
-                log_fatal("[file_sending_request_routine] failed to create server session "
-                          "| return %d",
-                          -1);
-                ducktable_unlock(dev_table);
-                return -1;
-            }
-            ducktable_unlock(dev_table);
-            return 0;
-        }
-
-        if (found_rdev->fsr_count == MAX_SEND_REQUEST_COUNT) {
-            // remove the last request
-            for (Q_FILE_SENDING_REQUEST *i = found_rdev->fsr_list; i->next != NULL; i = i->next) {
-                temp_fsr = i;
-            }
-            if (temp_fsr) {
-                free(temp_fsr->next);
-                temp_fsr->next = NULL;
-            }
-            (found_rdev->fsr_count)--;
-        }
-
-        (found_rdev->fsr_count)++;
-        temp_fsr = found_rdev->fsr_list;
-        found_rdev->fsr_list = fsr;
-        fsr->next = temp_fsr;
-    }
-    else {
+    ret = ducktable_access(dev_table, (char *)packet->id, (void **)&found_rdev);
+    if (ret != 1) {
         free(fsr);
         fsr = NULL;
+        ducktable_unlock(dev_table);
+        return ret == -1 ? -1 : 1;
     }
+
+    if (is_in_set(found_rdev->fid_set, data->serial)) {
+        free(fsr);
+        fsr = NULL;
+        ducktable_unlock(dev_table);
+        return 1;
+    }
+    fsr->serial = data->serial;
+
+    ret = set_add(found_rdev->fid_set, (int64_t)data->serial);
+    if (ret != 0) {
+        free(fsr);
+        fsr = NULL;
+        ducktable_unlock(dev_table);
+        return 1;
+    }
+
+    if (found_rdev->dev_state_flag & KNOWN_KEY_STATUS_TOO_GOOD) {
+        // in this case and this case only the user has specified
+        // that this peer does not need approval
+        ducktable_unlock(dev_table);
+        ret = create_server_session(fsr, dev_table, session_table, signing_keys->public, sockets, flag);
+        if (ret) {
+            // todo: create_server_session() calls send_packet() and returns its errors
+            // todo: do more complex error handling
+            log_fatal("[file_sending_request_routine] failed to create server session "
+                      "| return %d",
+                      -1);
+            ducktable_unlock(dev_table);
+            return -1;
+        }
+        ducktable_unlock(dev_table);
+        return 0;
+    }
+
+    if (found_rdev->fsr_count == MAX_SEND_REQUEST_COUNT) {
+        // remove the last request
+        for (Q_FILE_SENDING_REQUEST *i = found_rdev->fsr_list; i->next != NULL; i = i->next) {
+            temp_fsr = i;
+        }
+        if (temp_fsr) {
+            set_remove(found_rdev->fid_set, (int64_t)temp_fsr->serial);
+            free(temp_fsr->next);
+            temp_fsr->next = NULL;
+        }
+        (found_rdev->fsr_count)--;
+    }
+
+    (found_rdev->fsr_count)++;
+    temp_fsr = found_rdev->fsr_list;
+    found_rdev->fsr_list = fsr;
+    fsr->next = temp_fsr;
     ducktable_unlock(dev_table);
 
     return 0;

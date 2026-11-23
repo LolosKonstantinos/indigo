@@ -29,6 +29,8 @@ SOFTWARE.
 
 #include "config.h"
 
+#include <glib-2.0/glib.h>
+
 #define DEFAULT_BUFFER_SIZE 16
 
 // static variables used for safe api initialization
@@ -51,12 +53,15 @@ typedef struct {
 
     indigo_remote_device_t *remote_devices;
     _Atomic size_t remote_device_count;
+    file_send_request_t *file_send_requests;
+    _Atomic size_t file_send_request_count;
     indigo_client_session_t *client_sessions;
     _Atomic size_t client_session_count;
     indigo_server_session_t *server_sessions;
     _Atomic size_t server_session_count;
 
     atomic_char new_device_data;
+    atomic_char new_file_send_request;
     atomic_char new_client_session_data;
     atomic_char new_server_session_data;
     char zero[5];
@@ -89,10 +94,13 @@ static void init(void)
     atomic_store(&ui_api_data->client_session_count, 0);
     ui_api_data->server_sessions = NULL;
     atomic_store(&ui_api_data->server_session_count, 0);
+    ui_api_data->file_send_requests = NULL;
+    atomic_store(&ui_api_data->file_send_request_count, 0);
 
     atomic_store(&ui_api_data->new_device_data, 0);
     atomic_store(&ui_api_data->new_client_session_data, 0);
     atomic_store(&ui_api_data->new_server_session_data, 0);
+    atomic_store(&ui_api_data->new_file_send_request, 0);
 
     if (pthread_mutex_init(&ui_api_data->mutex, NULL)) {
         atomic_store(&initialization_error, 1);
@@ -241,29 +249,95 @@ int get_server_session_info(void **server_session_array, size_t *server_session_
     return 0;
 }
 
+int get_file_send_request(void **file_send_request_array, size_t *file_send_request_array_size)
+{
+    void *restrict tmp;
+    size_t size = atomic_load(&ui_api_data->server_session_count);
+    char one = 1;
+
+    if (!file_send_request_array)
+        return 1;
+
+    pthread_mutex_lock(&ui_api_data->mutex);
+
+    if (size <= 0) {
+        *file_send_request_array = NULL;
+        pthread_mutex_unlock(&ui_api_data->mutex);
+        return 0;
+    }
+
+    // allocate a new array
+    tmp = malloc(size * sizeof(indigo_server_session_t));
+    if (!tmp) {
+        *file_send_request_array = NULL;
+        pthread_mutex_unlock(&ui_api_data->mutex);
+        return -1;
+    }
+
+    // copy the session data inside the new array
+    memcpy(tmp, ui_api_data->server_sessions, size * sizeof(indigo_server_session_t));
+
+    // return the copied data
+    *file_send_request_array = tmp;
+
+    if (file_send_request_array_size)
+        *file_send_request_array_size = size;
+
+    atomic_compare_exchange_strong(&ui_api_data->new_file_send_request, &one, 0);
+
+    pthread_mutex_unlock(&ui_api_data->mutex);
+
+    return 0;
+}
+
 size_t get_device_count() { return atomic_load(&ui_api_data->remote_device_count); }
 
 size_t get_client_session_count() { return atomic_load(&ui_api_data->client_session_count); }
 
 size_t get_server_session_count() { return atomic_load(&ui_api_data->server_session_count); }
 
+size_t get_file_send_request_count() {return atomic_load(&ui_api_data->file_send_request_count); }
+
 int broadcast_init_packet() { return set_event_flag(ui_api_data->send_flag, EF_SEND_INIT_PACKET); }
 
-int register_file_to_send(char *file_path, unsigned char id[crypto_sign_PUBLICKEYBYTES])
+int receive_file(unsigned char id[crypto_sign_PUBLICKEYBYTES], uint64_t session_serial)
 {
-    Q_SEND_FILE *send_file_queue_node;
     int ret;
+    Q_FILE_SENDING_RESPONSE *fsr = malloc(sizeof(Q_FILE_SENDING_RESPONSE));
+    if (!fsr) return -1;
+
+    memcpy(fsr->pk, id, crypto_sign_PUBLICKEYBYTES);
+    fsr->serial = session_serial;
+
+    ret = queue_push(ui_api_data->manager_queue, fsr, QET_FILE_SENDING_RESPONSE);
+    if (ret) {
+        free(fsr);
+        return -1;
+    }
+
+    return 0;
+}
+
+int  register_file_to_send(char *file_path, unsigned char id[crypto_sign_PUBLICKEYBYTES])
+{
+    Q_EXPECT_SEND_RESPONSE *expect_response;
+    int ret;
+    FILE *fp;
     if (!file_path || !id) return -1;
 
-    send_file_queue_node = malloc(sizeof(Q_SEND_FILE));
-    if (!send_file_queue_node) return -1;
+    if (g_file_test(file_path, G_FILE_TEST_EXISTS) == 0) return 1;
+    fp = fopen(file_path, "r");
+    if (!fp) return -1;
 
-    send_file_queue_node->filename = file_path;
-    mempcpy(send_file_queue_node->id, id, crypto_sign_PUBLICKEYBYTES);
+    expect_response = malloc(sizeof(Q_EXPECT_SEND_RESPONSE));
+    if (!expect_response) return -1;
 
-    ret = queue_push(ui_api_data->send_queue, send_file_queue_node, QET_SEND_FILE);
+    expect_response->file   = fp;
+    mempcpy(expect_response->id, id, crypto_sign_PUBLICKEYBYTES);
+
+    ret = queue_push(ui_api_data->packet_handler_queue, expect_response, QET_EXPECT_SEND_RESPONSE);
     if (ret) {
-        free(send_file_queue_node);
+        free(expect_response);
         return -1;
     }
 

@@ -22,11 +22,6 @@ SOFTWARE.
 #ifndef INDIGO_DIPLOMAT_H
 #define INDIGO_DIPLOMAT_H
 
-#define DIPLOMAT_OPTION_SHORT_FLAG  1
-#define DIPLOMAT_OPTION_LONG_FLAG   2
-#define DIPLOMAT_OPTION_FULL_FLAG   3
-#define DIPLOMAT_OPTION_COMMAND     4
-
 #define DIPLOMAT_OPTION_TYPE_BOOL   1
 #define DIPLOMAT_OPTION_TYPE_INT    2
 #define DIPLOMAT_OPTION_TYPE_FLOAT  3
@@ -37,59 +32,79 @@ SOFTWARE.
 #define DIPLOMAT_RULE_INCOMPATIBLE 3
 #define DIPLOMAT_RULE_REQUIRED     4
 
+#define DIPLOMAT_HELP_SHORT 'h'
+#define DIPLOMAT_HELP_LONG "--help"
+#define DIPLOMAT_HELP_COMMAND "help"
+
 #include <stddef.h>
 
 typedef void(*diplomat_callback_fn)(void);
 
+typedef struct diplomat_application_t {
+    char *always_prepend_text;
+    char *error_prepend_text;
+    char *help_text;
+    char *always_append_text;
+    char *error_append_text;
+}diplomat_application_t ;
+
 typedef struct diplomat_in_option_t {
     diplomat_callback_fn callback;
-    char *option_help_text;
-    char *option_long_name;
-    char option_short_name;
-    char input_type;
+    char *description;
+    char *command;
+    char *long_name;
+    char short_name;
     char output_type;
-    unsigned char zero[5];
+    unsigned char zero[6];
 }diplomat_in_option_t;
 
+#define DIPLOMAT_NULL_IN_OPTION ((diplomat_in_option_t){.callback=NULL,.description=NULL,.command = NULL,.long_name=NULL,.short_name=0,.output_type=0,.zero={0}})
+
+typedef struct diplomat_option_group_t {
+    diplomat_in_option_t *options;
+    char *title;
+    char *description;
+}diplomat_option_group_t;
+
 typedef struct diplomat_rule_t {
+    char *long_name1;
+    char *long_name2;
+    char short_name1;
+    char short_name2;
     char rule_type;
-
-    char *option1_long_name;
-    char option1_short_name;
-
-    char *option2_long_name;
-    char option2_short_name;
+    char zero[5];
 }diplomat_rule_t;
+
+#define DIPLOMAT_NULL_RULE ((diplomat_rule_t){.long_name1 = NULL,.long_name2 = NULL,.short_name1 = 0,.short_name2 = 0,.rule_type = 0,.zero = {0}})
 
 typedef union {
     double data_float;
     char *data_string;
     char data_bool;
     long long data_int;
-}diplomat_out_flag_data_u;
+}diplomat_flag_data_u;
 
 typedef struct diplomat_out_option_t {
-    char *opt_long_name;
-    diplomat_out_flag_data_u data;
-    char opt_short_name;
-    char input_type;
+    char *long_name;
+    char *command;
+    diplomat_flag_data_u data;
+    char short_name;
     char output_type;
-    unsigned char zero[5];
+    unsigned char zero[6];
 }diplomat_out_option_t;
 
-diplomat_in_option_t *new_diplomat_option(char *option_text, char *long_name, char short_name, char input_type,
+#define DIPLOMAT_NULL_OUT_OPTION ((diplomat_out_option_t){.long_name = NULL,.command = NULL,.data = {0},.short_name = 0,.output_type = 0,.zero = {0}})
+
+
+int diplomat_add_option(const char *option_text, const char *long_name, char short_name, char input_type,
                                         char output_type,diplomat_callback_fn callback);
-void free_diplomat_option(diplomat_in_option_t *option);
+int diplomat_add_group(const diplomat_option_group_t *group);
+int diplomat_add_rule(char rule_type, char *opt1_lname, char opt1_sname, char *opt2_lname, char opt2_sname);
 
-diplomat_rule_t *new_diplomat_rule(char rule_type, char *opt1_lname, char opt1_sname, char *opt2_lname, char opt2_sname);
-void free_diplomat_rule(diplomat_rule_t *rule);
-
-int diplomat_add_single_option(diplomat_in_option_t *option);
-int diplomat_add_multiple_options(diplomat_in_option_t *options, size_t count);
-
-int diplomat_add_single_rule(diplomat_rule_t *rule);
-int diplomat_add_multiple_rules(diplomat_rule_t *rules, size_t count);
+int diplomat_add_application_context(diplomat_application_t *app);
 
 int diplomat_argue(int argc,char *const argv[], diplomat_out_option_t **options, size_t *count);
+
+void free_diplomat(void);
 
 #endif // INDIGO_DIPLOMAT_H

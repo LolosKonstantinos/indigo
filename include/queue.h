@@ -59,17 +59,16 @@ typedef struct Q_NEW_PACKET_DATA {
 
 typedef fwd_fsr_t Q_FILE_SENDING_REQUEST;
 
+typedef session_id_t Q_FILE_SENDING_RESPONSE;
+
 typedef struct Q_EXPECT_SEND_RESPONSE {
-    session_id_t session_id;
     FILE *file;
+    char id[crypto_sign_PUBLICKEYBYTES];
 } Q_EXPECT_SEND_RESPONSE;
 
 typedef session_id_t Q_SESSION_REJECTED;
 
-typedef struct Q_SEND_FILE {
-    unsigned char id[crypto_sign_PUBLICKEYBYTES];
-    char *filename;
-}Q_SEND_FILE;
+typedef extended_active_file_t Q_SEND_FILE;
 
 typedef struct Q_RESEND_FILE_CHUNK {
     transmission_control_data_t control;

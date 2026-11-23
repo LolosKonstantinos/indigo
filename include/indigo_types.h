@@ -234,14 +234,14 @@ typedef struct PACKED transmission_control_data_t {
 #define PAC_TRANSMISSION_CONTROL_SIZE (sizeof(udp_packet_header) + sizeof(transmission_control_data_t))
 
 typedef struct fwd_fsr_t {
+    struct fwd_fsr_t *next;
+    uint64_t timestamp;
     uint64_t serial;
     size_t file_size; // the size of the file in bytes
     char file_name[NAME_MAX + 1];
     uint32_t addr;
     unsigned char id[crypto_sign_PUBLICKEYBYTES];
     char zero[4];
-    uint64_t timestamp;
-    struct fwd_fsr_t *next;
 } fwd_fsr_t;
 
 typedef struct fwd_packet_t {
@@ -296,6 +296,7 @@ typedef struct active_file_t {
     size_t bytes_sent;
     uint64_t packet_counter;
     FILE *file;
+    struct active_file_t *next;
     struct timespec timestamp;
     struct timespec start_time_realtime;
     struct timespec start_time_monotonic;
@@ -305,10 +306,20 @@ typedef struct active_file_t {
     unsigned char zero[7];
 } active_file_t;
 
+typedef struct extended_active_file_t {
+    unsigned char *tk;
+    session_id_t session_id;
+    active_file_t active_file;
+    uint32_t ip;
+    uint16_t port;
+    char zero[2];
+}extended_active_file_t;
+
 typedef struct client_session_t {
     unsigned char id [crypto_sign_PUBLICKEYBYTES];
     unsigned char *tk;
     active_file_t *active_files_list;
+    active_file_t *last_active_file;
     uint32_t ip;
     uint16_t port;
     uint16_t status_flags;

@@ -1792,6 +1792,8 @@ int *send_thread(SEND_ARGS *args)
     struct timespec current_ts;
     QNODE *node;
     goosetable_t *client_session_table = NULL;
+    client_session_t client_session;
+    client_session_t *found_client_session = NULL;
     active_file_t *curr_session;
     goosetable_iterator_t *goosetable_iter;
     fwd_packet_t *fwd_packet = NULL;
@@ -1810,7 +1812,7 @@ int *send_thread(SEND_ARGS *args)
     }
     *process_return = 0;
 
-    client_session_table = new_goosetable(sizeof(session_id_t),sizeof(active_file_t),  16, NULL);
+    client_session_table = new_goosetable(sizeof(session_id_t),sizeof(client_session_t),  16, NULL);
     if (!client_session_table) {
         *process_return = INDIGO_ERROR_NOT_ENOUGH_MEMORY_ERROR;
         log_fatal("[send_thread] new_lht() failed creating linked hash table for active files | return %d | errno %d",
@@ -1869,15 +1871,66 @@ int *send_thread(SEND_ARGS *args)
             }
 
             if (node->type == QET_SEND_FILE) {
+                extended_active_file_t *ext_active_file;
+                active_file_t *active_file = NULL;
                 queue_remove_front_no_free_tu(args->queue);
                 queue_unlock(args->queue);
+                //the gives us an extended active file.
 
-                ret = goosetable_insert(client_session_table, (char *)&(((client_session_t *)node->data)->id), node->data);
-                if (ret) {
-                    *process_return = ret;
-                    log_info("[send_thread] lht_insert() failed | return %d", *process_return);
+                //first find the client session it belongs to.
+                ext_active_file = (extended_active_file_t *)node->data;
+
+                active_file = malloc(sizeof(active_file_t));
+                if (!active_file) {
+                    free(node->data);
+                    destroy_qnode(node);
+                    *process_return = INDIGO_ERROR_NOT_ENOUGH_MEMORY_ERROR;
+                    log_fatal("[send_thread] malloc failed to allocate %d bytes for active file structure", sizeof(active_file_t));
                     goto cleanup;
                 }
+                memcpy(active_file, &(ext_active_file->active_file), sizeof(active_file_t));
+
+                ret = goosetable_access(client_session_table, (char *)ext_active_file->session_id.pk, (void **)&found_client_session);
+
+                if (ret < 0) {
+                    free(node->data);
+                    destroy_qnode(node);
+                    *process_return = ret;
+                    log_info("[send_thread] goosetable_access() failed");
+                    goto cleanup;
+                }
+
+                if (ret == 1) {
+                    //a session with this device is ongoing. just insert in the file linked list
+                    if (!found_client_session->last_active_file || !found_client_session->active_files_list) {
+                        free(node->data);
+                        destroy_qnode(node);
+                        *process_return = INDIGO_ERROR_INVALID_STATE;
+                        log_fatal("[send_thread] found invalid client session");
+                        goto cleanup;
+                    }
+
+                    found_client_session->last_active_file->next = active_file;
+                }
+                else {
+                    //a session with this device is not registered, create a new one.
+                    client_session.active_files_list = active_file;
+                    client_session.last_active_file = active_file;
+                    client_session.tk = ext_active_file->tk;
+                    client_session.ip = ext_active_file->ip;
+                    client_session.port = ext_active_file->port;
+                    memcpy(client_session.id, ext_active_file->session_id.pk, crypto_sign_PUBLICKEYBYTES);
+
+                    ret = goosetable_insert(client_session_table, (char *)(client_session.id), (char *)&client_session);
+                    if (ret) {
+                        free(node->data);
+                        destroy_qnode(node);
+                        *process_return = ret;
+                        log_info("[send_thread] goosetable_insert() failed | return %d", *process_return);
+                        goto cleanup;
+                    }
+                }
+                found_client_session = NULL;
             }
             else if (node->type == QET_SEND_PACKET) {
                 queue_remove_front_no_free_tu(args->queue);
@@ -1886,6 +1939,8 @@ int *send_thread(SEND_ARGS *args)
                 fwd_packet = node->data;
                 ret = send_packet(fwd_packet->port,fwd_packet->address, args->sockets, &(fwd_packet->packet),args->flag);
                 if (ret) {
+                    free(node->data);
+                    destroy_qnode(node);
                     *process_return = ret;
                     log_info("[send_thread] send_packet() failed | return %d", *process_return);
                     goto cleanup;
@@ -1896,21 +1951,29 @@ int *send_thread(SEND_ARGS *args)
                 queue_remove_front_no_free_tu(args->queue);
                 queue_unlock(args->queue);
 
-                active_file_t *af;
+                active_file_t *active_file;
                 transmission_control_data_t data = ((Q_RESEND_FILE_CHUNK *)(node->data))->control;
 
-                ret = goosetable_access(client_session_table, (char *)&(((Q_RESEND_FILE_CHUNK *)(node->data))->session_id), (void **)&af);
-                if (ret) {
+                ret = goosetable_access(client_session_table, (char *)&(((Q_RESEND_FILE_CHUNK *)(node->data))->session_id.pk), (void **)&found_client_session);
+                if (ret != 1) {
                     free(node->data);
                     destroy_qnode(node);
                     node = NULL;
                     continue;
                 }
 
-                clock_gettime(CLOCK_REALTIME, &(af->timestamp));
+                //find the file we do retransmission
+                active_file = found_client_session->active_files_list;
+                while (active_file) {
+                    if (active_file->session_serial == data.serial) break;
+                    active_file = active_file->next;
+                }
+
+                clock_gettime(CLOCK_REALTIME, &(active_file->timestamp));
 
                 for (size_t i = data.range.start; i < data.range.end + 1; i++) {
-                    ret = send_file_packet(af, i, args->sign_keys->public, args->sockets, args->flag, TODO, TODO, TODO);
+                    ret = send_file_packet(active_file, i, args->sign_keys->public, args->sockets, args->flag,
+                        (int)found_client_session->ip, found_client_session->port, found_client_session->tk);
                     if (ret) { // todo: are all errors non recoverable? check it please
                         free(node->data);
                         destroy_qnode(node);
@@ -1945,18 +2008,19 @@ int *send_thread(SEND_ARGS *args)
             node = NULL;
         } // we don't care about other events, if they are there we shouldn't get them anyway
 
-        //////////////////////////////////////////////////
-        ///  phase 2: send file and discovery packets  ///
-        //////////////////////////////////////////////////
+        /////////////////////////////////////
+        ///  phase 2: send file  packets  ///
+        /////////////////////////////////////
 
         // send file packets
         ret = new_goosetable_iterator(client_session_table, &goosetable_iter);
 
         while (goosetable_has_next(goosetable_iter)) { // for every active file send a packet, in circular way
-            curr_session = goosetable_next(goosetable_iter);
+            found_client_session = goosetable_next(goosetable_iter);
+            curr_session = found_client_session->active_files_list;
 
-            ret = send_next_file_packet(curr_session, args->sign_keys->public, args->sockets, args->flag, TODO, TODO,
-                                        TODO);
+            ret = send_next_file_packet(curr_session, args->sign_keys->public, args->sockets, args->flag,
+                (int)found_client_session->ip, found_client_session->port, found_client_session->tk);
             if (ret) { // todo: are all errors non recoverable? check it please
                 *process_return = ret;
                 log_fatal("[send_thread] send_next_file_packet() failed | return %d", ret);
@@ -1971,8 +2035,17 @@ int *send_thread(SEND_ARGS *args)
                 ts_timeout = mstotimespec(MS_UNTIL_FILE_REMOVAL);
                 clock_gettime(CLOCK_REALTIME, &ts_now);
                 ts_diff = timespec_diff(&ts_now,&(curr_session->timestamp));
+
                 if (timespec_cmp(&ts_diff,&ts_timeout) >= 0) {
-                    goosetable_iterator_remove_current(client_session_table, goosetable_iter);
+                    if (found_client_session->active_files_list == found_client_session->last_active_file) {
+                        goosetable_iterator_remove_current(client_session_table, goosetable_iter);
+                    }
+                    else {
+                        active_file_t *tmp = found_client_session->active_files_list;
+                        found_client_session->active_files_list = found_client_session->active_files_list->next;
+                        fclose(tmp->file);
+                        free(tmp);
+                    }
                 }
             }
 
