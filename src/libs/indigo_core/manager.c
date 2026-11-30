@@ -279,10 +279,16 @@ int *thread_manager(MANAGER_ARGS *args)
         goto cleanup;
     }
 
-    //start plugins
-    for (uint64_t i = 0; i < plugin_count; i++) {
+    //signal to the ui thread that everything is ready
+    pthread_mutex_lock(args->mutex);
+    *(args->ui_flag) = 1;
+    pthread_cond_broadcast(args->cond);
+    pthread_mutex_unlock(args->mutex);
 
-    }
+    //the main thread frees them so holding their pointer is not good
+    args->ui_flag = NULL;
+    args->mutex = NULL;
+    args->cond = NULL;
 
     clock_gettime(CLOCK_MONOTONIC, &manager_timeout);
     manager_timeout.tv_sec += 30;

@@ -20,18 +20,11 @@ SOFTWARE.
 */
 
 #include "ui.h"
-#include "queue.h"
-#include "binary_tree.h"
-#include "crypto_utils.h"
-#include "indigo_core/net_io.h"
-#include "indigo_errors.h"
 #include "indigo_types.h"
 #include <config.h>
 #include <glib-2.0/glib.h>
-#include <glib-2.0/glib/gstdio.h>
-// #include <ncursesw/curses.h>
+#include <glib/gstdio.h>
 #include <curses.h>
-#include <pthread.h>
 #include <sodium/crypto_sign.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -49,6 +42,51 @@ SOFTWARE.
 #include <winsock2.h>
 #endif
 
+#define GREEN   (COLOR_PAIR(1))
+#define RED     (COLOR_PAIR(2))
+#define YELLOW  (COLOR_PAIR(3))
+#define BLUE    (COLOR_PAIR(4))
+#define MAGENTA (COLOR_PAIR(5))
+#define CYAN    (COLOR_PAIR(6))
+
+#define DOCK_DEVINFO_THRESHOLD 100 //100 columns
+
+#define DEVICE_SCREEN   1
+#define REQUEST_SCREEN  2
+#define TRANSFER_SCREEN 3
+#define CHAT_SCREEN     4
+typedef struct ui_context_t {
+    WINDOW *main_win;
+    WINDOW *top_bar;
+    WINDOW *bottom_bar;
+    WINDOW *devices_pad;
+    WINDOW *devinfo_pad;
+    WINDOW *requests_pad;
+    WINDOW *transfers_pad;
+    indigo_remote_device_t *devices;
+    indigo_client_session_t *client_sessions;
+    indigo_server_session_t *server_sessions;
+    indigo_file_send_request_t *requests;
+    size_t device_count;
+    size_t request_count;
+    size_t client_session_count;
+    size_t server_session_count;
+
+    int top_row;
+    int selected_row;
+    int screen_shown;
+} ui_context_t;
+
+void free_ui_context(ui_context_t *ui_context)
+{
+    if (!ui_context) return;
+
+
+    delwin(ui_context->top_bar);
+    delwin(ui_context->bottom_bar);
+    delwin(ui_context->main_win);
+    free(ui_context);
+}
 
 int get_user_input(WINDOW *win, utf8_char_t *input)
 {
@@ -281,7 +319,7 @@ int pathfinder(char path[PATH_MAX])
                     wclear(win_text);
                     box(win_text, 0, 0);
                     wattron(win_text, COLOR_PAIR(3));
-                    mvwprintw(win_text, 1, 1, "Entered path is not valid or inaccesible! Try again!");
+                    mvwprintw(win_text, 1, 1, "Entered path is not valid or inaccessible! Try again!");
                     wnoutrefresh(win_text);
                     wattroff(win_text, COLOR_PAIR(3));
 
@@ -311,7 +349,7 @@ int pathfinder(char path[PATH_MAX])
                     wclear(win_text);
                     box(win_text, 0, 0);
                     wattron(win_text, COLOR_PAIR(3));
-                    mvwprintw(win_text, 1, 1, "Entered path is not valid or inaccesible! Try again!");
+                    mvwprintw(win_text, 1, 1, "Entered path is not valid or inaccessible! Try again!");
                     wrefresh(win_text);
                     wattroff(win_text, COLOR_PAIR(3));
 
@@ -357,7 +395,7 @@ int pathfinder(char path[PATH_MAX])
                 entry_num = 0;
                 curr_dir = g_dir_open(".", 0, &err);
                 if (err) {
-                    // TODO: check error codes, we don't want to print plain errors. error handle bbetter
+                    // TODO: check error codes, we don't want to print plain errors. error handle better
                     g_printerr("%s", err->message);
                     g_clear_error(&err);
                 }
@@ -507,7 +545,7 @@ int pathfinder(char path[PATH_MAX])
 
                     curr_dir = g_dir_open(".", 0, &err);
                     if (err) {
-                        // TODO: check error codes, we don't want to print plain errors. error handle bbetter
+                        // TODO: check error codes, we don't want to print plain errors. error handle better
                         log_warn("g_dir_open failed: %s | return -1", err->message);
                         g_clear_error(&err);
                         return -1;
@@ -579,9 +617,466 @@ int pathfinder(char path[PATH_MAX])
     return -1;
 }
 
+static void box_ui(const ui_context_t *ui_ctx)
+{
+    int maxx;
+
+    maxx = getmaxx(stdscr);
+
+    //do the outer box
+    box(ui_ctx->main_win,0,0);
+
+    //do the horizontal lines
+    mvwhline(ui_ctx->top_bar,2,1,ACS_HLINE,maxx-2);
+    mvwhline(ui_ctx->bottom_bar,0,1,ACS_HLINE,maxx-2);
+
+    //add the left intersection characters
+    mvwaddch(ui_ctx->top_bar,2,0,ACS_LTEE);
+    mvwaddch(ui_ctx->bottom_bar,0,1,ACS_LTEE);
+
+    //add the right intersection characters
+    mvwaddch(ui_ctx->top_bar,2,maxx,ACS_RTEE);
+    mvwaddch(ui_ctx->bottom_bar,0,maxx,ACS_RTEE);
+}
+
+static void print_device(WINDOW *win, indigo_remote_device_t *dev)
+{
+    int maxx = getmaxx(stdscr);
+
+
+    //print the status
+    switch (dev->status) {
+        case KNOWN_KEY_STATUS_TOO_GOOD:
+            wattron(win, GREEN | A_BOLD);
+            wprintw(win, "[TRUSTED+]  ");
+            wattroff(win, GREEN | A_BOLD);
+            break;
+        case KNOWN_KEY_STATUS_GOOD:
+            wattron(win, GREEN);
+            wprintw(win, "[TRUSTED]   ");
+            wattroff(win, GREEN);
+            break;
+        case KNOWN_KEY_STATUS_BAD:
+            wattron(win, RED);
+            wprintw(win, "[DANGEROUS] ");
+            wattroff(win, RED);
+            break;
+        case KNOWN_KEY_STATUS_EVIL_AND_SINISTER:
+            wattron(win, RED | A_BOLD);
+            wprintw(win, "[SINISTER]  ");
+            wattroff(win, RED | A_BOLD);
+            break;
+        default:
+            wattron(win, YELLOW);
+            wprintw(win, "[UNKNOWN]   ");
+            wattroff(win, YELLOW);
+            break;
+    }
+
+    //print device name
+
+    {
+        //the username may not be nul terminated if it has max length
+        char form[32] = {0};
+        size_t username_len = 0;
+        sprintf(form, "%%%2ds", MAX_USERNAME_LEN);
+
+        wattron(win, CYAN);
+        wprintw(win, form, dev->username);
+        wattroff(win, CYAN);
+
+        //print padding
+        username_len = g_utf8_strlen(dev->username,MAX_USERNAME_LEN * 4);
+        for (size_t i = 0; i < MAX_USERNAME_LEN - username_len; i++) waddch(win, ' ');
+    }
+
+    //print ip
+    {
+        uint32_t ip = ntohl(dev->ip);
+        wattron(win, MAGENTA);
+        wprintw(win, "%u.%u.%u.%u",*((char *)(&ip) + 0),*((char *)(&ip) + 1),*((char *)(&ip) + 2),*((char *)(&ip) + 3));
+        wattroff(win, MAGENTA);
+    }
+}
+
+static void draw_screen(ui_context_t *ctx)
+{
+    int maxx, maxy;
+    size_t transfer_count;
+    getmaxyx(stdscr,maxy,maxx);
+
+    if (maxx < 42 || maxy < 12) {
+        clear();
+        mvprintw(0,0,"too small.");
+        return;
+    }
+
+    transfer_count = ctx->server_session_count + ctx->client_session_count;
+
+    //update all sizes
+
+    //update window sizes
+    wresize(ctx->main_win,maxy,maxx);
+
+    wresize(ctx->top_bar,3,maxx);
+    mvwin(ctx->top_bar,0,0);
+
+    wresize(ctx->bottom_bar,3,maxx);
+    mvwin(ctx->bottom_bar,maxy-2,0);
+
+    //update pad sizes
+    wresize(ctx->devices_pad,maxy > ctx->device_count? maxy : (int)ctx->device_count ,maxx>16?maxx:16);
+    wresize(ctx->devices_pad,16>maxy?16:maxy,maxx);
+
+    wresize(ctx->requests_pad,maxy>ctx->request_count?maxy:(int)ctx->request_count,maxx>16?maxx:16);
+
+    wresize(ctx->transfers_pad,maxy>transfer_count?maxy:(int)transfer_count,maxx>16?maxx:16);
+
+    box_ui(ctx);
+
+    //update the top bar
+
+    //write highlighted indigo
+    wattr_on(ctx->top_bar,A_REVERSE,NULL);
+    mvwprintw(ctx->top_bar,1,1,"Indigo");
+    wattr_off(ctx->top_bar,A_REVERSE,NULL);
+    mvwaddch(ctx->top_bar,0,strlen("Indigo") + 2,ACS_TTEE);
+    mvwaddch(ctx->top_bar,1,strlen("Indigo") + 2,ACS_VLINE);
+    mvwaddch(ctx->top_bar,2,strlen("Indigo") + 2,ACS_BTEE);
+
+    //write the tabs available
+    if (ctx->screen_shown == DEVICE_SCREEN) wattr_on(ctx->top_bar,A_REVERSE,NULL);
+    mvwprintw(ctx->top_bar,1,2 + strlen("Indigo"), " Devices[1]");
+    if (ctx->screen_shown == DEVICE_SCREEN) wattr_off(ctx->top_bar,A_REVERSE,NULL);
+
+    if (ctx->screen_shown == REQUEST_SCREEN) wattr_on(ctx->top_bar,A_REVERSE,NULL);
+    wprintw(ctx->top_bar, " Requests[2]");
+    if (ctx->screen_shown == REQUEST_SCREEN) wattr_off(ctx->top_bar,A_REVERSE,NULL);
+
+    if (ctx->screen_shown == TRANSFER_SCREEN) wattr_on(ctx->top_bar,A_REVERSE,NULL);
+    wprintw(ctx->top_bar, " Transfers[3]");
+    if (ctx->screen_shown == TRANSFER_SCREEN) wattr_off(ctx->top_bar,A_REVERSE,NULL);
+
+    wnoutrefresh(ctx->top_bar);
+
+    //update the bottom bar
+
+    //exiting the app is always shown
+    mvwprintw(ctx->bottom_bar,1,1, " Quit [Esc] | Navigate [Up or k|Down or j] |");
+
+    //depending on what is shown, we print different common actions
+    switch (ctx->screen_shown) {
+        case DEVICE_SCREEN:
+            if (maxx < DOCK_DEVINFO_THRESHOLD) {
+                wprintw(ctx->bottom_bar," Show Info [Enter] |");
+            }
+            wprintw(ctx->bottom_bar, " Set trust [t] | Send file [s] | rescan [r]");
+            break;
+        case REQUEST_SCREEN:
+            wprintw(ctx->bottom_bar, "Accept [a] | Decline [d]");
+            break;
+        case TRANSFER_SCREEN:
+            wprintw(ctx->bottom_bar, "Cancel [x] | Pause [p] | Resume [o]");
+            break;
+        default:
+            break;
+    }
+
+    wnoutrefresh(ctx->bottom_bar);
+
+    //update the shown pad
+    switch (ctx->screen_shown) {
+        case DEVICE_SCREEN:
+            werase(ctx->devices_pad);
+            wmove(ctx->devices_pad,0,0);
+
+            //print all devises in the list
+            for (size_t i = 0; i < ctx->device_count; i++) {
+                print_device(ctx->devices_pad,ctx->devices + i);
+
+                wmove(ctx->devices_pad,getcury(ctx->devices_pad)+1,0);
+            }
+            if (maxx < DOCK_DEVINFO_THRESHOLD) {
+                const indigo_remote_device_t *const rdev = ctx->devices + ctx->selected_row;
+
+                wmove(ctx->devinfo_pad,0,0);
+                //print username
+                {
+                    char form[32] = {0};
+                    sprintf(form, "%%%2ds", MAX_USERNAME_LEN);
+                    wattron(ctx->devinfo_pad,A_BOLD);
+                    wprintw(ctx->devinfo_pad, form, rdev->username);
+                    wattroff(ctx->devinfo_pad,A_BOLD);
+                }
+
+                wmove(ctx->devinfo_pad,getcury(ctx->devinfo_pad)+1,0);//move one down
+
+                switch (rdev->status) {
+                    case KNOWN_KEY_STATUS_TOO_GOOD:
+                        wattron(ctx->devinfo_pad, GREEN | A_BOLD);
+                        wprintw(ctx->devinfo_pad, "Super Trust ");
+                        wattroff(ctx->devinfo_pad, GREEN | A_BOLD);
+                        wprintw(ctx->devinfo_pad, ": Automatically accepts all requests");
+                        break;
+                    case KNOWN_KEY_STATUS_GOOD:
+                        wattron(ctx->devinfo_pad, GREEN);
+                        wprintw(ctx->devinfo_pad, "Trust ");
+                        wattroff(ctx->devinfo_pad, GREEN);
+                        wprintw(ctx->devinfo_pad, ": Receiving files requires manual confirmation");
+                        break;
+                    case KNOWN_KEY_STATUS_BAD:
+                        wattron(ctx->devinfo_pad, RED);
+                        wprintw(ctx->devinfo_pad, "Dangerous ");
+                        wattroff(ctx->devinfo_pad, RED);
+                        wprintw(ctx->devinfo_pad, ": Automatically declines all requests");
+                        break;
+                    case KNOWN_KEY_STATUS_EVIL_AND_SINISTER:
+                        wattron(ctx->devinfo_pad, RED | A_BOLD);
+                        wprintw(ctx->devinfo_pad, "Evil and Sinister ");
+                        wattroff(ctx->devinfo_pad, RED | A_BOLD);
+                        wprintw(ctx->devinfo_pad, ": Automatically declines all requests, but cooler name");
+                        break;
+                    default:
+                        wattron(ctx->devinfo_pad, YELLOW);
+                        wprintw(ctx->devinfo_pad, "Unknown ");
+                        wattroff(ctx->devinfo_pad, YELLOW);
+                        wprintw(ctx->devinfo_pad, ": Trust level not set, requests cannot be accepted before trust is set");
+                        break;
+                }
+
+                wmove(ctx->devinfo_pad,getcury(ctx->devinfo_pad)+1,0);//move one down
+
+                //print ip
+                {
+                    uint32_t ip = ntohl(rdev->ip);
+                    wattron(ctx->devinfo_pad,A_BOLD);
+                    wprintw(ctx->devinfo_pad, "address: ");
+                    wattroff(ctx->devinfo_pad,A_BOLD);
+
+                    //wattron(ctx->devinfo_pad, MAGENTA);
+                    wprintw(ctx->devinfo_pad, "%u.%u.%u.%u",*((char *)(&ip) + 0),*((char *)(&ip) + 1),*((char *)(&ip) + 2),*((char *)(&ip) + 3));
+                    //wattroff(ctx->devinfo_pad, MAGENTA);
+                }
+
+                wmove(ctx->devinfo_pad,getcury(ctx->devinfo_pad)+1,0);//move one down
+
+                //print fingerprint (formated id)
+                wattron(ctx->devinfo_pad,A_BOLD);
+                wprintw(ctx->devinfo_pad, "Fingerprint");
+                wattroff(ctx->devinfo_pad, A_BOLD);
+
+                wmove(ctx->devinfo_pad,getcury(ctx->devinfo_pad)+1,0);//move one down
+
+                for (size_t i = 0; i < 4; i++) {
+                    for (size_t j = 0; j < 4; j++) {
+                        wprintw(ctx->devinfo_pad, "%2x%2x ",(rdev->peer_pk)[i+j], (rdev->peer_pk)[i+j+1]);
+                    }
+                    wmove(ctx->devinfo_pad,getcury(ctx->devinfo_pad)+1,0);//move one down
+                }
+
+                //print the number of waiting requests
+                wattron(ctx->devinfo_pad,A_BOLD);
+                wprintw(ctx->devinfo_pad, "Requests : ");
+                wattroff(ctx->devinfo_pad, A_BOLD);
+
+                {
+                    int queued_request_count = 0;
+
+                    for (size_t i = 0; i < ctx->request_count; i++) {
+                        if (memcpy((char *)rdev->peer_pk, ctx->requests[i].id,crypto_sign_PUBLICKEYBYTES) == 0)
+                            queued_request_count++;
+                    }
+                    wprintw(ctx->devinfo_pad, "%d requests queued", queued_request_count);
+                }
+
+                wmove(ctx->devinfo_pad,getcury(ctx->devinfo_pad)+1,0);//move one down
+
+                //print active client sessions  count
+                {
+                    int client_session_count = 0;
+
+                    for (size_t i = 0; i < ctx->client_session_count; i++) {
+                        if (memcpy((char *)rdev->peer_pk, ctx->client_sessions[i].id,crypto_sign_PUBLICKEYBYTES) == 0)
+                            client_session_count++;
+                    }
+
+                    wprintw(ctx->devinfo_pad, "sending");
+
+                    wattron(ctx->devinfo_pad,A_BOLD);
+                    wprintw(ctx->devinfo_pad, " %d ", client_session_count);
+                    wattroff(ctx->devinfo_pad, A_BOLD);
+
+                    wprintw(ctx->devinfo_pad, "files");
+                }
+
+                wmove(ctx->devinfo_pad,getcury(ctx->devinfo_pad)+1,0);//move one down
+
+                //print active server session count
+                {
+                    int server_session_count = 0;
+
+                    for (size_t i = 0; i < ctx->server_session_count; i++) {
+                        if (memcpy((char *)rdev->peer_pk, ctx->server_sessions[i].id,crypto_sign_PUBLICKEYBYTES) == 0)
+                            server_session_count++;
+                    }
+                    wprintw(ctx->devinfo_pad, "receiving");
+
+                    wattron(ctx->devinfo_pad,A_BOLD);
+                    wprintw(ctx->devinfo_pad, " %d ", server_session_count);
+                    wattroff(ctx->devinfo_pad, A_BOLD);
+
+                    wprintw(ctx->devinfo_pad, "files");
+                }
+            }
+            break;
+        case REQUEST_SCREEN:
+            
+            break;
+        case TRANSFER_SCREEN:
+            break;
+        default:
+            break;
+    }
+}
 
 int start_indigo_ui()
 {
+    ui_context_t *ui_ctx = NULL;
+    utf8_char_t ch = 0;
+    int ret;
+    int maxx, maxy;
+
+    ui_ctx = (ui_context_t *)calloc(1, sizeof(ui_context_t));
+    if (ui_ctx == NULL) {
+        log_error("[start_indigo_ui] failed to allocate %d bytes for ui context",sizeof(ui_context_t));
+        return -1;
+    }
+
+    getmaxyx(stdscr,maxy,maxx);
+
+    ui_ctx->main_win = newwin(maxy,maxx,0,0);
+    if (ui_ctx->main_win == NULL) {
+        free(ui_ctx);
+        log_error("[start_indigo_ui] failed to create main window");
+        return -1;
+    }
+    ui_ctx->top_bar= derwin(ui_ctx->main_win,3,maxx,0,0);
+    if (ui_ctx->main_win == NULL) {
+        log_error("[start_indigo_ui] failed to create top bar sub window");
+        goto cleanup;
+    }
+    ui_ctx->bottom_bar= derwin(ui_ctx->main_win,3,maxx,maxy - 2,0);
+    if (ui_ctx->main_win == NULL) {
+        free(ui_ctx);
+        log_error("[start_indigo_ui] failed to create top bar sub window");
+        goto cleanup;
+    }
+
+    ui_ctx->devices_pad = newpad(maxy - 6,maxx);
+    if (ui_ctx->devices_pad == NULL) {
+        log_error("[start_indigo_ui] failed to create new devices window");
+        goto cleanup;
+    }
+    ui_ctx->devinfo_pad = newpad(maxy - 6,maxx/2);
+    if (ui_ctx->devinfo_pad == NULL) {
+        log_error("[start_indigo_ui] failed to create new devinfo window");
+        goto cleanup;
+    }
+
+    ui_ctx->requests_pad = newpad(maxy - 6,maxx);
+    if (ui_ctx->requests_pad == NULL) {
+        log_error("[start_indigo_ui] failed to create new request window");
+        goto cleanup;
+    }
+
+    ui_ctx->transfers_pad = newpad(maxy - 6,maxx);
+    if (ui_ctx->transfers_pad == NULL) {
+        log_error("[start_indigo_ui] failed to create new transfer window");
+        goto cleanup;
+    }
+
+
+    halfdelay(10);
+    noecho();
+    keypad(stdscr,TRUE);
+    if (has_colors()) {
+        start_color();
+        init_pair(1, COLOR_GREEN, COLOR_WHITE);
+        init_pair(2, COLOR_RED, COLOR_WHITE);
+        init_pair(3, COLOR_YELLOW, COLOR_WHITE);
+        init_pair(4, COLOR_BLUE, COLOR_WHITE);
+        init_pair(5, COLOR_MAGENTA, COLOR_WHITE);
+        init_pair(6, COLOR_CYAN, COLOR_WHITE);
+    }
+    else {
+        log_warn("[start_indigo_ui] terminal does not support colors. [developer judges you]");
+    }
+
+    while (1) {
+        //get the latest data
+        ret = get_device_info(&(ui_ctx->devices), &(ui_ctx->device_count));
+        if (ret) {
+            log_error("[start_indigo_ui] failed to get device info");
+            goto cleanup;
+        }
+        ret = get_client_session_info(&(ui_ctx->client_sessions), &(ui_ctx->client_session_count));
+        if (ret) {
+            log_error("[start_indigo_ui] failed to get client session info");
+            goto cleanup;
+        }
+        ret = get_server_session_info(&(ui_ctx->server_sessions), &(ui_ctx->server_session_count));
+        if (ret) {
+            log_error("[start_indigo_ui] failed to get server session info");
+            goto cleanup;
+        }
+        ret = get_file_send_request_info(&(ui_ctx->requests), &(ui_ctx->request_count));
+        if (ret) {
+            log_error("[start_indigo_ui] failed to get file request info");
+            goto cleanup;
+        }
+
+        //refresh the ui
+        draw_screen(ui_ctx);
+
+        //handle input
+        ch = 0;
+        ret = get_user_input(stdscr, &ch);
+        if (ret == OK) {
+            if (ch == '\x1b') {
+                // if it is escape we exit
+                clear();
+                refresh();
+                echo();
+                return 1;
+            }
+
+            if (ch == '\n' || ch == '\r') {
+
+            }
+
+        }
+        else if (ret == KEY_CODE_YES) {
+            switch (ch) {
+                case KEY_BACKSPACE:
+                case KEY_DC:
+                case KEY_LEFT:
+                case KEY_RIGHT:
+                case KEY_UP:
+                case KEY_DOWN:
+                    break;
+                case KEY_RESIZE:
+                    draw_screen(ui_ctx);
+                    break;
+                default:
+                    break;
+            }
+        }
+    }
+
 
     return 0;
+    cleanup:
+    free_ui_context(ui_ctx);
+    echo();
+    return 1;
 }

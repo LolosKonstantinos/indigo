@@ -53,7 +53,7 @@ typedef struct {
 
     indigo_remote_device_t *remote_devices;
     _Atomic size_t remote_device_count;
-    file_send_request_t *file_send_requests;
+    indigo_file_send_request_t *file_send_requests;
     _Atomic size_t file_send_request_count;
     indigo_client_session_t *client_sessions;
     _Atomic size_t client_session_count;
@@ -129,16 +129,31 @@ int ui_api_init(QUEUE *manager_queue, QUEUE *send_queue, QUEUE *packet_handler_q
 
 int ui_error() { return atomic_load(&initialization_error); }
 
-int get_device_info(void **device_array, size_t *device_array_size)
+int get_device_info(indigo_remote_device_t **device_array, size_t *device_array_size)
 {
     void *restrict tmp;
-    size_t size = atomic_load(&ui_api_data->remote_device_count);
+    size_t size;
+    int ret;
     char one = 1;
 
     if (!device_array)
         return 1;
 
+    ret = atomic_compare_exchange_strong(&ui_api_data->new_device_data, &one, 0);
+    if (ret == 0) return 0;
+
+
+    size = atomic_load(&ui_api_data->remote_device_count);
+
+    //free the array since we will replace it
+    if (*device_array) {
+        free(*device_array);
+        *device_array = NULL;
+    }
+
     pthread_mutex_lock(&ui_api_data->mutex);
+
+
     if (size <= 0) {
         *device_array = NULL;
         pthread_mutex_unlock(&ui_api_data->mutex);
@@ -162,21 +177,30 @@ int get_device_info(void **device_array, size_t *device_array_size)
     if (device_array_size)
         *device_array_size = size;
 
-    atomic_compare_exchange_strong(&ui_api_data->new_device_data, &one, 0);
-
     pthread_mutex_unlock(&ui_api_data->mutex);
 
     return 0;
 }
 
-int get_client_session_info(void **client_session_array, size_t *client_session_array_size)
+int get_client_session_info(indigo_client_session_t **client_session_array, size_t *client_session_array_size)
 {
     void *restrict tmp;
-    size_t size = atomic_load(&ui_api_data->client_session_count);
+    size_t size;
     char one = 1;
+    int ret;
 
     if (!client_session_array)
         return 1;
+
+    ret = atomic_compare_exchange_strong(&ui_api_data->new_client_session_data, &one, 0);
+    if (ret == 0) return 0;
+
+    size = atomic_load(&ui_api_data->client_session_count);
+
+    if (*client_session_array) {
+        free(*client_session_array);
+        *client_session_array = NULL;
+    }
 
     pthread_mutex_lock(&ui_api_data->mutex);
     if (size <= 0) {
@@ -202,21 +226,30 @@ int get_client_session_info(void **client_session_array, size_t *client_session_
     if (client_session_array_size)
         *client_session_array_size = size;
 
-    atomic_compare_exchange_strong(&ui_api_data->new_client_session_data, &one, 0);
-
     pthread_mutex_unlock(&ui_api_data->mutex);
 
     return 0;
 }
 
-int get_server_session_info(void **server_session_array, size_t *server_session_array_size)
+int get_server_session_info(indigo_server_session_t **server_session_array, size_t *server_session_array_size)
 {
     void *restrict tmp;
-    size_t size = atomic_load(&ui_api_data->server_session_count);
+    size_t size;
     char one = 1;
+    int ret;
 
     if (!server_session_array)
         return 1;
+
+    ret =     atomic_compare_exchange_strong(&ui_api_data->new_server_session_data, &one, 0);
+    if (ret == 0) return 0;
+
+    size = atomic_load(&ui_api_data->server_session_count);
+
+    if (*server_session_array) {
+        free(*server_session_array);
+        *server_session_array = NULL;
+    }
 
     pthread_mutex_lock(&ui_api_data->mutex);
     if (size <= 0) {
@@ -242,21 +275,30 @@ int get_server_session_info(void **server_session_array, size_t *server_session_
     if (server_session_array_size)
         *server_session_array_size = size;
 
-    atomic_compare_exchange_strong(&ui_api_data->new_server_session_data, &one, 0);
-
     pthread_mutex_unlock(&ui_api_data->mutex);
 
     return 0;
 }
 
-int get_file_send_request(void **file_send_request_array, size_t *file_send_request_array_size)
+int get_file_send_request_info(indigo_file_send_request_t **file_send_request_array, size_t *file_send_request_array_size)
 {
     void *restrict tmp;
-    size_t size = atomic_load(&ui_api_data->server_session_count);
+    size_t size;
     char one = 1;
+    int ret;
 
     if (!file_send_request_array)
         return 1;
+
+    ret = atomic_compare_exchange_strong(&ui_api_data->new_file_send_request, &one, 0);
+    if (ret == 0) return 0;
+
+    size = atomic_load(&ui_api_data->server_session_count);
+
+    if (*file_send_request_array) {
+        free(*file_send_request_array);
+        *file_send_request_array = NULL;
+    }
 
     pthread_mutex_lock(&ui_api_data->mutex);
 
@@ -282,8 +324,6 @@ int get_file_send_request(void **file_send_request_array, size_t *file_send_requ
 
     if (file_send_request_array_size)
         *file_send_request_array_size = size;
-
-    atomic_compare_exchange_strong(&ui_api_data->new_file_send_request, &one, 0);
 
     pthread_mutex_unlock(&ui_api_data->mutex);
 

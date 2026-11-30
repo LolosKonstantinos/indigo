@@ -1,18 +1,36 @@
 #include <ui.h>
-
 #include <indigo_errors.h>
 #include <curses.h>
 #include <unistd.h>
-#include <wchar.h>
-#include <wctype.h>
 #include <sodium/utils.h>
 #include <crypto_utils.h>
 #include <logger.h>
-#include <glib/gunicode.h>
+#include <glib.h>
+
+void print_welcome_screen(WINDOW *password_window)
+{
+    const int maxx = getmaxx(stdscr);
+
+    if (!password_window) return;
+
+    // password_window = newwin(3, 64, 17, (maxx - 64) / 2);
+    mvwprintw(password_window, 0, (maxx - 64) / 2, " _       __________    __________  __  _________   __________   ");
+    mvwprintw(password_window, 1, (maxx - 64) / 2, "| |     / / ____/ /   / ____/ __ \\/  |/  / ____/  /_  __/ __ \\");
+    mvwprintw(password_window, 2, (maxx - 64) / 2, "| | /| / / __/ / /   / /   / / / / /|_/ / __/      / / / / / /  ");
+    mvwprintw(password_window, 3, (maxx - 64) / 2, "| |/ |/ / /___/ /___/ /___/ /_/ / /  / / /___     / / / /_/ /   ");
+    mvwprintw(password_window, 4, (maxx - 64) / 2, "|__/|__/_____/_____/\\____/\\____/_/__/_/_____/    /_/  \\____/ ");
+    mvwprintw(password_window, 5, (maxx - 64) / 2, "              /  _/ | / / __ \\/  _/ ____/ __ \\                ");
+    mvwprintw(password_window, 6, (maxx - 64) / 2, "              / //  |/ / / / // // / __/ / / /                  ");
+    mvwprintw(password_window, 7, (maxx - 64) / 2, "            _/ // /|  / /_/ // // /_/ / /_/ /                   ");
+    mvwprintw(password_window, 8, (maxx - 64) / 2, "           /___/_/ |_/_____/___/\\____/\\____/                  ");
+    //mvprintw(16, (maxx - 26) / 2, "PLEASE ENTER YOUR PASSWORD");
+}
 
 int verify_user(void **master_key)
 {
     int ret = 0;
+
+    noecho();
 
     if (!password_hash_exists()) {
         curs_set(0);
@@ -21,6 +39,7 @@ int verify_user(void **master_key)
             if (ret != INDIGO_SUCCESS) {
                 curs_set(1);
                 log_error("[verify_user] create_psw_salt() failed | return %d", ret);
+                echo();
                 return ret;
             }
         }
@@ -40,6 +59,7 @@ int verify_user(void **master_key)
             if (ret != INDIGO_SUCCESS) {
                 curs_set(1);
                 log_error("[verify_user] create_key_derivation_settings() failed | return %d", ret);
+                echo();
                 return ret;
             }
             clear();
@@ -52,18 +72,27 @@ int verify_user(void **master_key)
             clear();
         }
         curs_set(1);
-        create_new_password();
+        ret = create_new_password();
+        if (ret) {
+            log_error("[verify_user] create_new_password() failed | return %d", ret);
+            echo();
+            return ret;
+        }
     }
     ret = verify_password(master_key);
     if (ret) {
         log_error("[verify_user] verify_password() failed | return %d", ret);
+        echo();
         return ret;
     }
     if (signing_key_pair_exists() == 0) {
         ret = create_signing_key_pair(*master_key);
-        if (ret)
+        if (ret) {
             log_error("[verify_user] create_signing_key_pair() failed | return %d", ret);
+            sodium_free(*master_key);
+        }
     }
+    echo();
     return ret;
 }
 
@@ -142,7 +171,7 @@ int verify_password(void **master_key)
                 wclear(password_window);
                 box(password_window, 0, 0);
 
-                ret = cmp_password_hash(psw, psw_char_len);
+                ret = cmp_password_hash(psw, psw_byte_len);
                 if (ret == 0) {
                     break;
                 }
@@ -155,18 +184,18 @@ int verify_password(void **master_key)
                     err_printed = 1;
                     overflow = 0;
                     psw_char_len = 0;
+                    psw_byte_len = 0;
                     sodium_memzero(psw, MAX_PSW_LEN + 1);
+                    continue;
                 }
-                else {
-                    sodium_free(psw);
-                    delwin(password_window);
-                    delwin(welcome_message);
-                    clear();
-                    refresh();
-                    return -1;
-                }
-                wrefresh(password_window);
-                break;
+                //in any other case there was an error and we return
+                log_error("[verify_password] cmp_password_hash() failed | return %d", ret);
+                sodium_free(psw);
+                delwin(password_window);
+                delwin(welcome_message);
+                clear();
+                refresh();
+                return -1;
             }
 
             if (char_len = strlen((char *)&ch), psw_byte_len + char_len< MAX_PSW_LEN){
@@ -179,19 +208,23 @@ int verify_password(void **master_key)
 
                 wmove(password_window, 1,1);
 
-                printed_char_num = psw_char_len > input_line_width? input_line_width - 2 : psw_char_len;
+                printed_char_num = psw_char_len > input_line_width - 2? input_line_width - 2 : psw_char_len;
                 printed_char_num = printed_char_num < 0 ? 0: printed_char_num;
 
                 for (int i = 0; i < printed_char_num; i++) {
                     wprintw(password_window,"*");
                 }
                 wnoutrefresh(password_window);
+                doupdate();
             }
         }
         else if (res == KEY_CODE_YES) {
             switch (ch) {
                 case KEY_BACKSPACE:
                     // delete the last character
+                    if (psw_byte_len == 0) break;
+                    //zero the first byte of the last utf8 character
+                    //the password is a null terminated string so it does not matter what is after null
                     *((char *)(g_utf8_offset_to_pointer(psw, g_utf8_strlen(psw, PATH_MAX) - 1))) = '\0';
                     --psw_char_len;
                     psw_byte_len = (int)strlen(psw);
@@ -199,7 +232,7 @@ int verify_password(void **master_key)
                     box(password_window, 0, 0);
                     wmove(password_window, 1,1);
 
-                    printed_char_num = psw_char_len > input_line_width? input_line_width - 2 : psw_char_len;
+                    printed_char_num = psw_char_len > input_line_width - 2? input_line_width - 2 : psw_char_len;
                     printed_char_num = printed_char_num < 0 ? 0: printed_char_num;
 
                     for (int i = 0; i < printed_char_num; i++) {
@@ -211,6 +244,7 @@ int verify_password(void **master_key)
                 case KEY_RIGHT:
                 case KEY_UP:
                 case KEY_DOWN:
+                    break;
                 case KEY_RESIZE:
                     // resize the window
                     werase(password_window);
@@ -219,7 +253,10 @@ int verify_password(void **master_key)
                     getmaxyx(stdscr, maxy, maxx);
 
                     input_line_width = maxx > 66 ? 66 : maxx;
+
                     wresize(password_window, 3, input_line_width);
+                    mvwin(password_window,maxy - 3, (maxx - input_line_width)/2);
+
                     box(password_window, 0, 0);
 
                     {
@@ -230,7 +267,7 @@ int verify_password(void **master_key)
 
                     wmove(password_window, 1,1);
 
-                    printed_char_num = psw_char_len > input_line_width? input_line_width - 2 : psw_char_len;
+                    printed_char_num = psw_char_len > input_line_width - 2? input_line_width - 2 : psw_char_len;
                     printed_char_num = printed_char_num < 0 ? 0: printed_char_num;
 
                     for (int i = 0; i < printed_char_num; i++) {
@@ -257,15 +294,15 @@ int verify_password(void **master_key)
         doupdate();
     }
     // the password is verified, and we now derive the master key
-    ret = derive_master_key(psw, psw_char_len, master_key);
+    ret = derive_master_key(psw, psw_byte_len, master_key);
     if (ret != 0 || !*master_key) {
         sodium_free(psw);
         delwin(password_window);
         delwin(welcome_message);
         clear();
         refresh();
-        log_error("[verify_password] derive_master_key() failed | return %d", ret);
-        return ret;
+        log_error("[verify_password] derive_master_key() failed | return %d", res);
+        return 1;
     }
 
     sodium_free(psw);
@@ -276,25 +313,6 @@ int verify_password(void **master_key)
     return 0;
 }
 
-void print_welcome_screen(WINDOW *password_window)
-{
-    const int maxx = getmaxx(stdscr);
-
-    if (!password_window) return;
-
-    // password_window = newwin(3, 64, 17, (maxx - 64) / 2);
-    mvwprintw(password_window, 0, (maxx - 64) / 2, " _       __________    __________  __  _________   __________   ");
-    mvwprintw(password_window, 1, (maxx - 64) / 2, "| |     / / ____/ /   / ____/ __ \\/  |/  / ____/  /_  __/ __ \\");
-    mvwprintw(password_window, 2, (maxx - 64) / 2, "| | /| / / __/ / /   / /   / / / / /|_/ / __/      / / / / / /  ");
-    mvwprintw(password_window, 3, (maxx - 64) / 2, "| |/ |/ / /___/ /___/ /___/ /_/ / /  / / /___     / / / /_/ /   ");
-    mvwprintw(password_window, 4, (maxx - 64) / 2, "|__/|__/_____/_____/\\____/\\____/_/__/_/_____/    /_/  \\____/ ");
-    mvwprintw(password_window, 5, (maxx - 64) / 2, "              /  _/ | / / __ \\/  _/ ____/ __ \\                ");
-    mvwprintw(password_window, 6, (maxx - 64) / 2, "              / //  |/ / / / // // / __/ / / /                  ");
-    mvwprintw(password_window, 7, (maxx - 64) / 2, "            _/ // /|  / /_/ // // /_/ / /_/ /                   ");
-    mvwprintw(password_window, 8, (maxx - 64) / 2, "           /___/_/ |_/_____/___/\\____/\\____/                  ");
-    //mvprintw(16, (maxx - 26) / 2, "PLEASE ENTER YOUR PASSWORD");
-}
-
 int create_new_password()
 {
     WINDOW *psw_win_1;
@@ -303,21 +321,18 @@ int create_new_password()
     char *psw_1;
     char *psw_2;
     int psw_char_len1 = 0;
-    int psw_byte_len1 = 0;
     int psw_char_len2 = 0;
+    int psw_byte_len1 = 0;
     int psw_byte_len2 = 0;
     int input_line_width;
     utf8_char_t ch;
     size_t char_len;
     int res = 0;
     int ret = 0;
-    char enter = 0;
-    char del = 0;
     char err_writen = 0;
     int maxx;
     int maxy;
 
-    noecho();
     psw_1 = sodium_malloc(MAX_PSW_LEN + 1);
     if (!psw_1) {
         log_error("[create_new_password] sodium_malloc() failed allocating %d bytes for password plaintext | return %d",
@@ -329,7 +344,7 @@ int create_new_password()
         sodium_free(psw_1);
         log_error("[create_new_password] sodium_malloc() failed allocating %d bytes for password plaintext | return %d",
                   MAX_PSW_LEN + 1, INDIGO_ERROR_NOT_ENOUGH_MEMORY_ERROR);
-        return 1;
+        return INDIGO_ERROR_NOT_ENOUGH_MEMORY_ERROR;
     }
     sodium_memzero(psw_1, MAX_PSW_LEN + 1);
     sodium_memzero(psw_2, MAX_PSW_LEN + 1);
@@ -363,6 +378,7 @@ int create_new_password()
     wmove(psw_win_1, 1, 1);
 
     while (1) {
+        ch = 0; //no particular point since get_user_input() zeros before writing
         res = get_user_input(curr_window, &ch);
         if (res == OK) {
             if (ch == '\x1b') {
@@ -383,7 +399,7 @@ int create_new_password()
                 box(psw_win_2, 0, 0);
 
                 if (curr_window == psw_win_1) {
-                    const int input_text_len = input_line_width > 2 ? 0 : input_line_width-2;
+                    const int input_text_len = input_line_width > 2 ? input_line_width-2 : 0;
                     wmove(psw_win_2, 1, 1 + (psw_char_len2 > input_text_len ? input_text_len : psw_char_len2));
                     curr_window = psw_win_2;
                     continue;
@@ -459,6 +475,9 @@ int create_new_password()
                     // delete the last character
                     if (curr_window == psw_win_1) {
                         int printed_char_num;
+
+                        if (psw_byte_len1 == 0) break;
+
                         *((char *)(g_utf8_offset_to_pointer(psw_1, g_utf8_strlen(psw_1, PATH_MAX) - 1))) = '\0';
                         --psw_char_len1;
                         psw_byte_len1 = (int)strlen(psw_1);
@@ -475,6 +494,9 @@ int create_new_password()
                     }
                     else {
                         int printed_char_num;
+
+                        if (psw_byte_len2 == 0) break;
+
                         *((char *)(g_utf8_offset_to_pointer(psw_2, g_utf8_strlen(psw_2, PATH_MAX) - 1))) = '\0';
                         --psw_char_len2;
                         psw_byte_len2 = (int)strlen(psw_2);
@@ -496,27 +518,36 @@ int create_new_password()
                 case KEY_RIGHT:
                     break;
                 case KEY_UP: {
-                    const int input_text_len = input_line_width > 2 ? 0 : input_line_width-2;
+                    const int input_text_len = input_line_width > 2 ? input_line_width-2 : 0;
                     wmove(psw_win_1, 1, 1 + (psw_char_len1 > input_text_len ? input_text_len : psw_char_len1));
                     curr_window = psw_win_1;
                     break;
                 }
                 case KEY_DOWN: {
-                    const int input_text_len = input_line_width > 2 ? 0 : input_line_width-2;
+                    const int input_text_len = input_line_width > 2 ?input_line_width-2 : 0;
                     wmove(psw_win_2, 1, 1 + (psw_char_len2 > input_text_len ? input_text_len : psw_char_len2));
                     curr_window = psw_win_2;
                     break;
                 }
                 case KEY_RESIZE: {
                     int printed_char_num;
-                    const int input_text_len = input_line_width > 2 ? 0 : input_line_width-2;
-                    // resize the window
+                    getmaxyx(stdscr, maxy, maxx);
+
+                    input_line_width = maxx > 66? 66 : maxx;
+
+                    const int input_text_len = input_line_width > 2 ? input_line_width-2 : 0;
+
+                    //erase the windows
                     werase(psw_win_1);
                     werase(psw_win_2);
                     wnoutrefresh(psw_win_1);
                     wnoutrefresh(psw_win_2);
                     doupdate();
-                    getmaxyx(stdscr, maxy, maxx);
+
+                    wresize(psw_win_1, 3, input_line_width);
+                    wresize(psw_win_2, 3, input_line_width);
+                    mvwin(psw_win_1, 4, (maxx - input_line_width) / 2);
+                    mvwin(psw_win_2, 9, (maxx - input_line_width) / 2);
 
                     box(psw_win_1, 0, 0);
                     box(psw_win_2, 0, 0);
@@ -546,7 +577,7 @@ int create_new_password()
                     printed_char_num = printed_char_num < 0 ? 0: printed_char_num;
 
                     for (int i = 0; i < printed_char_num; i++) {
-                        wprintw(psw_win_1,"*");
+                        wprintw(psw_win_2,"*");
                     }
                     wnoutrefresh(psw_win_2);
 
@@ -573,12 +604,12 @@ int create_new_password()
             delwin(psw_win_2);
             clear();
             refresh();
-            log_error("[verify_password] get_user_input() failed | return %d", ret);
-            return ret;
+            log_error("[verify_password] get_user_input() failed | return %d", res);
+            return 1;
         }
     }
 
-    res = save_password_hash(psw_1, psw_char_len1);
+    res = save_password_hash(psw_1, psw_byte_len1);
     if (res != INDIGO_SUCCESS) {
         sodium_memzero(psw_1, MAX_PSW_LEN);
         sodium_memzero(psw_2, MAX_PSW_LEN);

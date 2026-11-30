@@ -134,15 +134,12 @@ static void print_option_help(diplomat_in_option_t *opt)
 
     if (!opt) return;
     //print the option description
-    if (opt->short_name != '\0')printf("\n-%c\n", opt->short_name);
+    if (opt->short_name != '\0') printf("\n-%c\n", opt->short_name);
 
-    if (opt->long_name && (opt->input_type == DIPLOMAT_OPTION_LONG_FLAG
-        || opt->input_type == DIPLOMAT_OPTION_FULL_FLAG))
-    {
-        printf("--%s\n", opt->long_name);
-    }
+    if (opt->long_name) printf("--%s\n", opt->long_name);
 
-    if (opt->long_name && opt->input_type == DIPLOMAT_OPTION_COMMAND) printf("%s\n", opt->long_name);
+    if (opt->command) printf("%s\n", opt->long_name);
+
     printf("\n%s \n", opt->description);
 
     //find how it is related with other options
@@ -163,20 +160,24 @@ static void print_option_help(diplomat_in_option_t *opt)
 
                 if (saved_rules[i].short_name2 != '\0') {
                     printed = 1;
-                    printf("[ -%c", saved_rules[i].short_name2);
+                    printf("[ -%c ", saved_rules[i].short_name2);
                 }
                 if (saved_rules[i].long_name2) {
-                    if (printed) printf(" , ");
-                    else printf("[ ");
+                    if (printed) putchar(',');
+                    else putchar('[');
 
-                    if (found_opt->input_type == DIPLOMAT_OPTION_LONG_FLAG
-                        || found_opt->input_type == DIPLOMAT_OPTION_FULL_FLAG) printf("--");
-                    printf("%s ]", saved_rules[i].long_name2);
+                    printf(" --%s ", saved_rules[i].long_name2);
                     printed = 2;
                 }
-                if (printed == 1) printf(" ]");
+                if (saved_rules[i].command2) {
+                    if (printed) putchar(',');
+                    else putchar('[');
 
-                if (printed > 0)printf("%s", found_opt->description);
+                    printf(" %s ", saved_rules[i].command2);
+                    printed = 3;
+                }
+
+                if (printed > 0)printf("] %s", found_opt->description);
             }
         }
     }

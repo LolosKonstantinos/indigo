@@ -17,6 +17,9 @@ target_link_libraries(${PROJECT_NAME}_tui PRIVATE indigo_core
                                                   tp_logger
                                                   config
                                                   event_flags
+                                                  hash_table
+                                                  ui
+                                                  verify_user_tui
 )
 if(WIN32)
     target_link_libraries(${PROJECT_NAME}_tui PRIVATE ws2_32 IPHLPAPI)

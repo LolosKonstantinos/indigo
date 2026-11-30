@@ -45,7 +45,7 @@ typedef struct {
     size_t file_bytes; // the size of the file in bytes
     char file_name[NAME_MAX + 1];
     unsigned char id[crypto_sign_PUBLICKEYBYTES];
-}file_send_request_t;
+}indigo_file_send_request_t;
 
 typedef struct {
     unsigned char id[crypto_sign_PUBLICKEYBYTES];
@@ -76,10 +76,10 @@ typedef struct {
 
 int ui_error();
 
-int get_device_info(void **device_array, size_t *device_array_size);
-int get_client_session_info(void **client_session_array, size_t *client_session_array_size);
-int get_server_session_info(void **server_session_array, size_t *server_session_array_size);
-int get_file_send_request(void **file_send_request_array, size_t *file_send_request_array_size);
+int get_device_info(indigo_remote_device_t **device_array, size_t *device_array_size);
+int get_client_session_info(indigo_client_session_t **client_session_array, size_t *client_session_array_size);
+int get_server_session_info(indigo_server_session_t **server_session_array, size_t *server_session_array_size);
+int get_file_send_request_info(indigo_file_send_request_t **file_send_request_array, size_t *file_send_request_array_size);
 
 size_t get_device_count();
 size_t get_client_session_count();
@@ -91,6 +91,6 @@ int register_file_to_send(char *file_path, unsigned char id[crypto_sign_PUBLICKE
 int register_remote_device_status(unsigned char id[crypto_sign_PUBLICKEYBYTES], uint64_t status);
 int broadcast_init_packet();
 int terminate_indigo();
-int send_packet(void *data, size_t data_size);
+int send_packet_to_dev(void *data, size_t data_size, unsigned char id[crypto_sign_PUBLICKEYBYTES]);
 
 #endif // INDIGO_UI_API_H

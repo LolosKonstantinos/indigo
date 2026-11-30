@@ -15,7 +15,11 @@ target_link_libraries(indigo_core PRIVATE
         config
         PkgConfig::GLIB
         logger
-        set)
+        set
+        ducktable
+        goosetable
+        indigo_api
+)
 if(WIN32)
   target_link_libraries(indigo_core PRIVATE ws2_32 IPHLPAPI)
 elseif(LINUX)

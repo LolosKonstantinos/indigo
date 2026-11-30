@@ -69,6 +69,8 @@ typedef struct diplomat_option_group_t {
 typedef struct diplomat_rule_t {
     char *long_name1;
     char *long_name2;
+    char *command1;
+    char *command2;
     char short_name1;
     char short_name2;
     char rule_type;
