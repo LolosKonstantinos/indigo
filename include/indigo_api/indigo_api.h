@@ -36,7 +36,7 @@ typedef struct {
     struct timespec timestamp; // the last time the device was seen
     int port;
     uint32_t ip;
-    unsigned char peer_pk[crypto_sign_PUBLICKEYBYTES];
+    unsigned char id[crypto_sign_PUBLICKEYBYTES];
     char username[MAX_USERNAME_LEN * sizeof(uint32_t)];
 } indigo_remote_device_t;
 
@@ -45,6 +45,7 @@ typedef struct {
     size_t file_bytes; // the size of the file in bytes
     char file_name[NAME_MAX + 1];
     unsigned char id[crypto_sign_PUBLICKEYBYTES];
+    char username[MAX_USERNAME_LEN * sizeof(uint32_t)];
 }indigo_file_send_request_t;
 
 typedef struct {
