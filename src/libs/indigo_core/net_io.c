@@ -89,7 +89,7 @@ int send_discovery_packets(int port, uint32_t multicast_addr, socket_ll *sockets
     init_packet_data_t *packet_data = (init_packet_data_t *)packet.data;
     int routine_ret = 0;
 
-    build_packet(&packet, MSG_INIT_PACKET, sign_key_pair->public, NULL, NULL, TODO);
+    build_packet(&packet, MSG_INIT_PACKET, sign_key_pair->pub, NULL, NULL, TODO);
     // TODO: make this utf8 compatible
 
     strcpy((char *)packet_data->username, (char *)username);
@@ -192,7 +192,7 @@ int send_discovery_packets(int port, uint32_t multicast_addr, socket_ll *sockets
             packet_data->timestamp = time(NULL);
             crypto_sign_detached(packet_data->signature, NULL, (unsigned char *)&packet,
                                  offsetof(packet_t, data) + offsetof(init_packet_data_t, signature),
-                                 sign_key_pair->secret);
+                                 sign_key_pair->sec);
 
             ret_val = WSASendTo(sock->sock, sInfo[infolen - 1].buf, 1, sInfo[infolen - 1].bytes, MSG_DONTROUTE,
                                 (struct sockaddr *)(sInfo[infolen - 1].dest), sizeof(struct sockaddr),
@@ -287,7 +287,7 @@ int send_discovery_packets(int port, uint32_t multicast_addr, socket_ll *sockets
                 memset(packet_data->signature, 0, crypto_sign_BYTES);
                 crypto_sign_detached(packet_data->signature, NULL, (unsigned char *)&packet,
                                      offsetof(packet_t, data) + offsetof(init_packet_data_t, signature),
-                                     sign_key_pair->secret);
+                                     sign_key_pair->sec);
 
                 ret_val = WSASendTo(sInfo[j].socket, sInfo->buf, 1, sInfo->bytes, MSG_DONTROUTE,
                                     (struct sockaddr *)(sInfo->dest), sizeof(struct sockaddr), sInfo->overlapped, NULL);
@@ -725,7 +725,7 @@ int send_discovery_packets(const int port, const uint32_t multicast_addr, socket
     s_addr.sin_port = port;
     s_addr.sin_family = AF_INET;
 
-    build_packet(&packet, MSG_INIT_PACKET, sign_key_pair->public, NULL, NULL, 0);
+    build_packet(&packet, MSG_INIT_PACKET, sign_key_pair->pub, NULL, NULL, 0);
     memset(packet_data->username, 0, MAX_USERNAME_LEN * sizeof(uint32_t));
     strncpy((char *)packet_data->username, (char *)username, MAX_USERNAME_LEN * sizeof(uint32_t));
 
@@ -734,7 +734,7 @@ int send_discovery_packets(const int port, const uint32_t multicast_addr, socket
         // use crypto sign detached
         packet_data->timestamp = time(NULL);
         crypto_sign_detached(packet_data->signature, NULL, (unsigned char *)&packet,
-                             offsetof(packet_t, data) + offsetof(init_packet_data_t, signature), sign_key_pair->secret);
+                             offsetof(packet_t, data) + offsetof(init_packet_data_t, signature), sign_key_pair->sec);
 
         for (socket_node *s = sockets->head; s != NULL; s = s->next) {
             ret = sendto(s->sock, &packet, sizeof(packet_t), 0, (struct sockaddr *)&s_addr, sizeof(struct sockaddr_in));
@@ -1972,7 +1972,7 @@ int *send_thread(SEND_ARGS *args)
                 clock_gettime(CLOCK_REALTIME, &(active_file->timestamp));
 
                 for (size_t i = data.range.start; i < data.range.end + 1; i++) {
-                    ret = send_file_packet(active_file, i, args->sign_keys->public, args->sockets, args->flag,
+                    ret = send_file_packet(active_file, i, args->sign_keys->pub, args->sockets, args->flag,
                         (int)found_client_session->ip, found_client_session->port, found_client_session->tk);
                     if (ret) { // todo: are all errors non recoverable? check it please
                         free(node->data);
@@ -2019,7 +2019,7 @@ int *send_thread(SEND_ARGS *args)
             found_client_session = goosetable_next(goosetable_iter);
             curr_session = found_client_session->active_files_list;
 
-            ret = send_next_file_packet(curr_session, args->sign_keys->public, args->sockets, args->flag,
+            ret = send_next_file_packet(curr_session, args->sign_keys->pub, args->sockets, args->flag,
                 (int)found_client_session->ip, found_client_session->port, found_client_session->tk);
             if (ret) { // todo: are all errors non recoverable? check it please
                 *process_return = ret;

@@ -22,6 +22,10 @@ SOFTWARE.
 #ifndef HASH_TABLE_H
 #define HASH_TABLE_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <stddef.h>
 #include <stdint.h>
 
@@ -33,10 +37,10 @@ typedef int (*ht_removeFunction)(hash_table_t *, void *);
 typedef void *(*ht_searchFunction)(hash_table_t *, void *);
 
 struct hash_table_t {
-  ht_insertFunction insert;
-  ht_removeFunction remove;
-  ht_searchFunction search;
-  hash_table_priv *private;
+    ht_insertFunction insert;
+    ht_removeFunction remove;
+    ht_searchFunction search;
+    hash_table_priv *private;
 };
 
 hash_table_t *new_hash_table(size_t data_size, size_t key_length,
@@ -52,5 +56,8 @@ int hash_table_delete(hash_table_t *ht, void *key);
 int hash_table_bucket_insert(const hash_table_priv *table,
                              unsigned char *bucket, const void *key,
                              const void *data);
+#ifdef __cplusplus
+}
+#endif
 
 #endif // HASH_TABLE_H

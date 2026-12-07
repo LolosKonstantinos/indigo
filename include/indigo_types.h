@@ -22,6 +22,11 @@ SOFTWARE.
 #ifndef INDIGO_TYPES_H
 #define INDIGO_TYPES_H
 
+#ifdef __cplusplus
+#define restrict __restrict
+extern "C" {
+#endif
+
 #include "ducktable.h"
 #include "goosetable.h"
 
@@ -39,7 +44,6 @@ SOFTWARE.
 #include <sys/socket.h>
 #endif
 #include <sodium/crypto_aead_xchacha20poly1305.h>
-#include <sodium/crypto_kx.h>
 #include <sodium/crypto_sign.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -401,5 +405,54 @@ static FORCE_INLINE void free_session(void *session)
 }
 
 #define fast_MIN(a,b,bytes) ( (a) + ( ((b) - (a)) & (((b) - (a)) >> ((bytes) * CHAR_BIT - 1)) ) )
+
+
+//and here we define colors
+typedef struct indigo_rgb_color_t{
+    unsigned char red;
+    unsigned char green;
+    unsigned char blue;
+    unsigned char zero;
+} indigo_rgb_color_t;
+
+
+inline unsigned char color_get_red(const indigo_rgb_color_t color){
+    return color.red;
+}
+inline unsigned char color_get_green(const indigo_rgb_color_t color){
+    return color.green;
+}
+inline unsigned char color_get_blue(const indigo_rgb_color_t color){
+    return color.blue;
+}
+
+#define indigo_color_to_QColor(color)   QColor(color_get_red(color),color_get_green(color),color_get_blue(color))
+
+
+#define INDIGO_COLOR_INDIGO             ((indigo_rgb_color_t){.red = 0x09, .green = 0x1f, .blue = 0x92})
+#define INDIGO_COLOR_INDIGO_LIGHT       ((indigo_rgb_color_t){.red = 0x45, .green = 0x65, .blue = 0xf3})
+#define INDIGO_COLOR_INDIGO_EXTRA_LIGHT ((indigo_rgb_color_t){.red = 0x9a, .green = 0xaa, .blue = 0xf9})
+#define INDIGO_COLOR_LIGHT_PEACH        ((indigo_rgb_color_t){.red = 0xf2, .green = 0xce, .blue = 0xc1})
+#define INDIGO_COLOR_DARK_BLUE          ((indigo_rgb_color_t){.red = 0x00, .green = 0x57, .blue = 0x91})
+#define INDIGO_COLOR_TEAL               ((indigo_rgb_color_t){.red = 0x00, .green = 0x91, .blue = 0x85})
+#define INDIGO_COLOR_PINK               ((indigo_rgb_color_t){.red = 0xff, .green = 0xaf, .blue = 0xbb})
+#define INDIGO_COLOR_LIGHT_MINT         ((indigo_rgb_color_t){.red = 0xad, .green = 0xf2, .blue = 0xd2})
+#define INDIGO_COLOR_TERRACOTTA         ((indigo_rgb_color_t){.red = 0xcb, .green = 0x64, .blue = 0x56})
+#define INDIGO_COLOR_LIGHT_BROWN        ((indigo_rgb_color_t){.red = 0xb5, .green = 0x76, .blue = 0x65})
+#define INDIGO_COLOR_LIGHT_YOLK         ((indigo_rgb_color_t){.red = 0xfa, .green = 0xc2, .blue = 0x7a})
+#define INDIGO_COLOR_CHARCOAL           ((indigo_rgb_color_t){.red = 0x16, .green = 0x1a, .blue = 0x22})
+#define INDIGO_COLOR_CHARCOAL_LIGHTER   ((indigo_rgb_color_t){.red = 0x2b, .green = 0x33, .blue = 0x42})
+#define INDIGO_COLOR_OFF_WHITE          ((indigo_rgb_color_t){.red = 0xe2, .green = 0xe8, .blue = 0xf0})
+#define INDIGO_COLOR_PYRROLE_RED        ((indigo_rgb_color_t){.red = 0xfe, .green = 0x36, .blue = 0x1e})
+
+
+
+
+
+
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif // INDIGO_TYPES_H

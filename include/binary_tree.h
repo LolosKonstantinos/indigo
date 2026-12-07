@@ -23,6 +23,10 @@ SOFTWARE.
 #ifndef BINARY_TREE_H
 #define BINARY_TREE_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <stddef.h>
 #include <stdint.h>
 
@@ -91,4 +95,9 @@ int tree_has_next(tree_iterator_t *iterator);
 // debugging tools
 size_t tree_height(tree_t *tree);
 int is_bts_avl(tree_t *tree);
+
+#ifdef __cplusplus
+}
+#endif
+
 #endif // BINARY_TREE_H

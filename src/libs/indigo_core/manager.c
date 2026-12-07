@@ -241,7 +241,7 @@ int *thread_manager(MANAGER_ARGS *args)
 
     // the public key is our identifier and is used far more commonly than the private key
     // the less the time the private key is accessible the better
-    memcpy(signing_pk, signing_key_pair->public, crypto_sign_PUBLICKEYBYTES);
+    memcpy(signing_pk, signing_key_pair->pub, crypto_sign_PUBLICKEYBYTES);
 
     //initialize the indigo_api
     ret = ui_api_init(queue, send_args->queue, handler_args->queue, send_args->flag, known_key_tree);

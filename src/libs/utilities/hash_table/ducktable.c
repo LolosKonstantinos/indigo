@@ -735,7 +735,7 @@ int ducktable_retrieve_ts(ducktable_t *ducktable,const char *restrict key, void 
 
 int ducktable_rehash(ducktable_t *ducktable)
 {
-   unsigned char *restrict new_table;
+    unsigned char *restrict new_table;
     block_t *restrict new_blocks;
     uint64_t hash_val;
     char hs;

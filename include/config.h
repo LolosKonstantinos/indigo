@@ -23,6 +23,10 @@ SOFTWARE.
 #ifndef INDIGO_CONFIG_H
 #define INDIGO_CONFIG_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <indigo_types.h>
 #include <binary_tree.h>
 #include <indigo_types.h>
@@ -67,4 +71,9 @@ int get_source_dir(char path[PATH_MAX]);
 int move_to_downloads(char path[PATH_MAX], char new_file_name[NAME_MAX]);
 FILE *load_log_file();
 void remove_path_sep(char *path, ssize_t max_len);
+
+#ifdef __cplusplus
+}
+#endif
+
 #endif // INDIGO_CONFIG_H

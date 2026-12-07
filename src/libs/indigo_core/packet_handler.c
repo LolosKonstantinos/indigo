@@ -127,7 +127,7 @@ int *packet_handler_thread(PACKET_HANDLER_ARGS *args)
     dev_table = args->device_table;
 
     // the less the private key is exposed the better, we copy the public key since it is frequently used
-    memcpy(public_key, args->sign_keys->public, crypto_sign_PUBLICKEYBYTES);
+    memcpy(public_key, args->sign_keys->pub, crypto_sign_PUBLICKEYBYTES);
 
     // create the expected packet table
     ret = new_tree(&xsr_tree, cmp_xsr, free_xsr, sizeof(xsr_t), BINARY_TREE_FLAG_AVL);
@@ -434,7 +434,7 @@ int *packet_handler_thread(PACKET_HANDLER_ARGS *args)
 
                     ret = crypto_sign_detached(signing_request_data.signature, NULL, (unsigned char *)&sign_packet,
                                                offsetof(packet_t, data) + offsetof(signing_request_data_t, signature),
-                                               args->sign_keys->secret);
+                                               args->sign_keys->sec);
                     if (ret) {
                         log_fatal("[init_packet_routine] crypto_sign_detached failed | return %d", -1);
                         *process_return = ret;
@@ -856,12 +856,12 @@ int init_packet_routine(packet_t *packet, packet_info_t *packet_info, ducktable_
     signing_request_data.timestamp = time(NULL);
     strcpy(signing_request_data.username, username);
 
-    build_packet(packet, MSG_SIGNING_REQUEST, signing_keys->public, NULL, &signing_request_data,
+    build_packet(packet, MSG_SIGNING_REQUEST, signing_keys->pub, NULL, &signing_request_data,
                  sizeof(signing_request_data_t));
 
     ret = crypto_sign_detached(signing_request_data.signature, NULL, (unsigned char *)packet,
                                offsetof(packet_t, data) + offsetof(signing_request_data_t, signature),
-                               signing_keys->secret);
+                               signing_keys->sec);
     if (ret) {
         log_fatal("[init_packet_routine] crypto_sign_detached failed | return %d", -1);
         return -1;
@@ -1061,12 +1061,12 @@ int signing_request_routine(packet_t *packet, packet_info_t *packet_info, duckta
     //put the nonce inside the response
     memcpy(signing_response_data.signed_nonce, ((signing_request_data_t *)packet->data)->nonce, INDIGO_NONCE_SIZE);
 
-    build_packet(packet, MSG_SIGNING_RESPONSE, signing_keys->public, NULL, &signing_response_data,
+    build_packet(packet, MSG_SIGNING_RESPONSE, signing_keys->pub, NULL, &signing_response_data,
                  sizeof(signing_response_data_t));
 
     ret = crypto_sign_detached(signing_response_data.signature, NULL, (unsigned char *)packet,
                                offsetof(packet_t, data) + offsetof(signing_response_data_t, signature),
-                               signing_keys->secret);
+                               signing_keys->sec);
     if (ret) {
         log_fatal("[signing_request_routine] crypto_sign_detached() failed signing nonce for"
                   " signing request | return %d",
@@ -1196,12 +1196,12 @@ int signing_response_routine(packet_t *packet, packet_info_t *packet_info, duckt
         memcpy(signing_response_data.signed_nonce,((signing_response_data_t *)(packet->data))->nonce,
              INDIGO_NONCE_SIZE);
 
-        build_packet(packet, MSG_SIGNING_RESPONSE, signing_keys->public, NULL, &signing_response_data,
+        build_packet(packet, MSG_SIGNING_RESPONSE, signing_keys->pub, NULL, &signing_response_data,
                      sizeof(signing_response_data_t));
 
         ret = crypto_sign_detached(signing_response_data.signature, NULL, (unsigned char *)packet,
                                    offsetof(packet_t, data) + offsetof(signing_response_data_t, signature),
-                                   signing_keys->secret);
+                                   signing_keys->sec);
 
         if (ret) {
             ducktable_unlock(dev_table);
@@ -1335,7 +1335,7 @@ int file_sending_request_routine(packet_t *packet, packet_info_t *packet_info, d
         // in this case and this case only the user has specified
         // that this peer does not need approval
         ducktable_unlock(dev_table);
-        ret = create_server_session(fsr, dev_table, session_table, signing_keys->public, sockets, flag);
+        ret = create_server_session(fsr, dev_table, session_table, signing_keys->pub, sockets, flag);
         if (ret) {
             // todo: create_server_session() calls send_packet() and returns its errors
             // todo: do more complex error handling
@@ -1518,7 +1518,7 @@ int file_chunk_routine(packet_t *packet, packet_info_t *packet_info, ducktable_t
             return 1;
         }
 
-        build_packet(&temp_packet, MSG_RESEND, signing_keys->public, NULL, NULL, 0);
+        build_packet(&temp_packet, MSG_RESEND, signing_keys->pub, NULL, NULL, 0);
         ((transmission_control_data_t *)(temp_packet.data))->serial = ((file_chunk_data_t *)packet->data)->serial;
 
         for (range_node = found_session->missing_range_ll; range_node != NULL; range_node = range_node->next) {
@@ -1573,7 +1573,7 @@ int file_chunk_routine(packet_t *packet, packet_info_t *packet_info, ducktable_t
         range_node = NULL;
 
         // create the packet
-        build_packet(&temp_packet, MSG_RESEND, signing_keys->public, NULL, NULL, 0);
+        build_packet(&temp_packet, MSG_RESEND, signing_keys->pub, NULL, NULL, 0);
         ((transmission_control_data_t *)(temp_packet.data))->serial = ((file_chunk_data_t *)packet->data)->serial;
         ((transmission_control_data_t *)(temp_packet.data))->range.start = found_session->last_chunk;
         ((transmission_control_data_t *)(temp_packet.data))->range.end = chunk_number - 1;

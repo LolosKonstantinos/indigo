@@ -21,6 +21,11 @@ SOFTWARE.
 
 #ifndef HASH_FUNCTIONS_H
 #define HASH_FUNCTIONS_H
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <stddef.h>
 #include <stdint.h>
 
@@ -57,5 +62,10 @@ uint64_t fasthash64(const void *buf, size_t len, uint64_t seed);
 static hashFunction_32 HF_ARRAY[9] = {MurMurHash_32, FastHash_32, RSHash,
                                    JSHash,     BKDRHash, SDBMHash,
                                    DJBHash,    DEKHash,  APHash};
+
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif // HASH_FUNCTIONS_H

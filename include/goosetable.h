@@ -22,6 +22,10 @@ SOFTWARE.
 #ifndef INDIGO_GOOSETABLE_H
 #define INDIGO_GOOSETABLE_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include "hash_functions.h"
 
 #ifndef FORCE_INLINE
@@ -53,4 +57,9 @@ void goosetable_unlock(goosetable_t *goosetable);
 // void goosetable_write_lock(ducktable_t *ducktable);
 
 int goosetable_rehash(goosetable_t *goosetable);
+
+#ifdef __cplusplus
+}
+#endif
+
 #endif // INDIGO_GOOSETABLE_H

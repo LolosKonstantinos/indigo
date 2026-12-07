@@ -769,7 +769,7 @@ int create_signing_key_pair(void *master_key)
     }
     randombytes_buf(nonce, crypto_secretbox_NONCEBYTES);
 
-    if (crypto_sign_keypair(key_pair.public, key_pair.secret) != 0) {
+    if (crypto_sign_keypair(key_pair.pub, key_pair.sec) != 0) {
         free(nonce);
         free(cipher);
         log_error("crypto_sign_keypair() failed generating keys | retunr %d", INDIGO_ERROR_SODIUM_ERROR);
@@ -905,7 +905,7 @@ int load_signing_key_pair(signing_key_pair_t *key_pair, const unsigned char *mas
 int sign_buffer(const signing_key_pair_t *key_pair, const unsigned char *buffer, uint64_t buffer_len,
                 unsigned char *signed_buffer, uint64_t *signed_len)
 {
-    return crypto_sign(signed_buffer, (unsigned long long *)signed_len, buffer, buffer_len, key_pair->secret);
+    return crypto_sign(signed_buffer, (unsigned long long *)signed_len, buffer, buffer_len, key_pair->sec);
 }
 
 int signing_key_pair_exists()

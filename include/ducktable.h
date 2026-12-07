@@ -22,6 +22,10 @@ SOFTWARE.
 #ifndef INDIGO_DUCKTABLE_H
 #define INDIGO_DUCKTABLE_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include "hash_functions.h"
 
 #ifndef FORCE_INLINE
@@ -58,4 +62,8 @@ void free_ducktable_iterator(ducktable_iterator_t **iterator);
 int ducktable_has_next(ducktable_iterator_t *iterator);
 void *ducktable_next(ducktable_iterator_t *iterator);
 int ducktable_iterator_remove_current(ducktable_iterator_t *iterator);
+
+#ifdef __cplusplus
+}
+#endif
 #endif // INDIGO_DUCKTABLE_H

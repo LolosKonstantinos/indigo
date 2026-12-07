@@ -22,6 +22,10 @@ SOFTWARE.
 #ifndef INDIGO_ERRORS_H
 #define INDIGO_ERRORS_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define INDIGO_SUCCESS 0
 #define INDIGO_ERROR 1
 
@@ -57,4 +61,9 @@ SOFTWARE.
 #define INDIGO_ERROR_ACCESS_DENIED      (-9)
 #define INDIGO_ERROR_INVALID_PEER_PARAM (-10)
 #define INDIGO_ERROR_PEER_NOT_FOUND     (-11)
+
+#ifdef __cplusplus
+}
+#endif
+
 #endif //INDIGO_ERRORS_H

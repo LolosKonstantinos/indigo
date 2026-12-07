@@ -23,6 +23,10 @@ SOFTWARE.
 #ifndef CRYPTO_UTILS_H
 #define CRYPTO_UTILS_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <stdint.h>
 #include <sodium.h>
 #include "indigo_types.h"
@@ -44,19 +48,19 @@ SOFTWARE.
 typedef struct PSW_HASH_SETTINGS PSW_HASH_SETTINGS;
 
 struct signing_key_pair_t {
-    unsigned char public[crypto_sign_PUBLICKEYBYTES];
-    unsigned char secret[crypto_sign_SECRETKEYBYTES];
+    unsigned char pub[crypto_sign_PUBLICKEYBYTES];
+    unsigned char sec[crypto_sign_SECRETKEYBYTES];
 };
 typedef struct signing_key_pair_t signing_key_pair_t;
 
 typedef struct auth_key_pair_t {
-    unsigned char public[crypto_box_PUBLICKEYBYTES];
-    unsigned char secret[crypto_box_SECRETKEYBYTES];
+    unsigned char pub[crypto_box_PUBLICKEYBYTES];
+    unsigned char sec[crypto_box_SECRETKEYBYTES];
 }auth_key_pair_t;
 
 typedef struct session_key_pair_t {
-    unsigned char public[crypto_box_PUBLICKEYBYTES];
-    unsigned char secret[crypto_box_SECRETKEYBYTES];
+    unsigned char pub[crypto_box_PUBLICKEYBYTES];
+    unsigned char sec[crypto_box_SECRETKEYBYTES];
 }session_key_pair_t;
 
 /*derive a symmetric key based on the user password*/
@@ -92,4 +96,8 @@ int nonce_increment(unsigned char *nonce, size_t nonce_len, uint64_t increment);
 void nonce_24_increment(unsigned char nonce[23], uint64_t increment);
 void nonce_32_increment(unsigned char nonce[23], uint64_t increment);
 int bypass_password(void **master_key);
+
+#ifdef __cplusplus
+}
+#endif
 #endif //CRYPTO_UTILS_H
