@@ -41,6 +41,10 @@ SOFTWARE.
 
 #include <assert.h>
 
+#define ONE_BILLION 1000000000ULL
+#define log2_ceil(n) (sizeof(uint64_t) * CHAR_BIT - __builtin_clz(n-1))
+#define pow2(n) (1 << (n))
+
 struct PSW_HASH_SETTINGS {
     unsigned char mem_cost;
     unsigned char time_cost;
@@ -97,7 +101,7 @@ int derive_master_key(const char *psw, const uint64_t psw_len, void **master_key
     // printf("DEBUG: %p %lld %p %u %lld\n",psw, psw_len, salt, time_cost,
     // mem_cost);
     fflush(stdin);
-    ret = crypto_pwhash(out_key, crypto_secretbox_KEYBYTES, psw, psw_len, salt, time_cost, 1 << mem_cost,
+    ret = crypto_pwhash(out_key, crypto_secretbox_KEYBYTES, psw, psw_len, salt, time_cost, ((size_t)1) << mem_cost,
                         crypto_pwhash_ALG_ARGON2ID13);
     if (ret == -1) {
         log_error("crypto_pwhash() failed | return -1");
@@ -354,7 +358,7 @@ int create_key_derivation_settings()
 #else
     int ret;
     char filename[48];
-    uint64_t time_cost = 3;
+    uint64_t time_cost = 1;
     uint64_t mem_cost;
     uint8_t max_mem_cost;
     PSW_HASH_SETTINGS settings;
@@ -365,7 +369,7 @@ int create_key_derivation_settings()
     struct timespec start = {0};
     struct timespec end = {0};
     uint64_t elapsed_time;
-    uint64_t mean_elapsed;
+    long double mean_elapsed;
     long page_size;
     long available_pages;
     int i;
@@ -373,10 +377,10 @@ int create_key_derivation_settings()
     char xpath[PATH_MAX];
 
     page_size = sysconf(_SC_PAGESIZE);
-    available_pages = sysconf(_SC_AVPHYS_PAGES);
-    max_mem_cost = floor(log2((double)(page_size * available_pages) / 4));
-    if (max_mem_cost > 30) {
-        max_mem_cost = 30;
+    available_pages = sysconf(_SC_PHYS_PAGES);
+    max_mem_cost = log2_ceil(page_size) + log2_ceil(available_pages) - 2;
+    if (max_mem_cost > 32) {
+        max_mem_cost = 32;
     }
     if (max_mem_cost < 13) {
         log_error("total available memory (%lld bytes) bellow minimum (%lld bytes)"
@@ -384,48 +388,64 @@ int create_key_derivation_settings()
             available_pages * page_size, 1 << 13, max_mem_cost);
         return -max_mem_cost;
     }
+
     mem_cost = max_mem_cost;
 
-    for (int j = 0; j < 5; j++) {
-        mean_elapsed = 0;
-        for (i = 0; i < 3; i++) {
-            clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &start);
-            ret = crypto_pwhash(out_key, crypto_secretbox_KEYBYTES, (char *)psw, 15, salt, time_cost,
-                                ((size_t)1) << mem_cost, crypto_pwhash_ALG_ARGON2ID13);
+    //find the highest memory cost that is time acceptable
+    while (1) {
+        clock_gettime(CLOCK_THREAD_CPUTIME_ID, &start);
+        ret = crypto_pwhash(out_key, crypto_secretbox_KEYBYTES, (char *)psw, 15, salt, time_cost,
+                            ((size_t)1) << mem_cost, crypto_pwhash_ALG_ARGON2ID13);
 
-            clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &end);
-            if (ret == -1) {
-                log_error("crypto_pwhash failed | return -2");
-                return -2;
-            }
-            elapsed_time = ((end.tv_sec - start.tv_sec) * 1000000000) + (end.tv_nsec - start.tv_nsec);
-            mean_elapsed += elapsed_time / 1000000000;
+        clock_gettime(CLOCK_THREAD_CPUTIME_ID, &end);
+        if (ret == -1) {
+            log_error("crypto_pwhash failed | return -2");
+            return -2;
         }
-        mean_elapsed /= 3;
 
-        if (mean_elapsed < INDIGO_PSW_HASH_TIMELIMIT_UPPER && mean_elapsed > INDIGO_PSW_HASH_TIMELIMIT_LOWER) {
-            break;
-        }
-        if (mean_elapsed < INDIGO_PSW_HASH_TIMELIMIT_LOWER) {
-            if (mem_cost < max_mem_cost) {
-                mem_cost++;
-            }
-            else {
-                time_cost++;
-            }
-        }
-        if (mean_elapsed > INDIGO_PSW_HASH_TIMELIMIT_UPPER) {
+        elapsed_time = (end.tv_sec - start.tv_sec) * ONE_BILLION + (end.tv_nsec - start.tv_nsec);
+
+        if (elapsed_time > INDIGO_PSW_HASH_TIMELIMIT_UPPER * ONE_BILLION) {
             if (mem_cost > 13) {
                 mem_cost--;
+                continue;
             }
-            else if (time_cost > 1) {
-                time_cost--;
-            }
-            else {
-                break;
-            }
+            mem_cost = 13;
+            break;
+        }
+
+        break;
+    }
+
+    //time cost scales linearly.
+    //so we adjust it
+
+    //time cost can be 1 if we have enough memory
+    if (mem_cost >= 29) time_cost = 1;
+    if (mem_cost <= 28 || mem_cost >= 25) {
+        //time cost should be between from 3 to 5 inclusive
+        //such that we don't exceed the time limit
+        for (int t = 5; t >=3; t--) {
+            if (t*elapsed_time > INDIGO_PSW_HASH_TIMELIMIT_UPPER * ONE_BILLION) continue;
+            time_cost = t;
+            break;
         }
     }
+    if (mem_cost <= 24 || mem_cost >= 20) {
+        //time cost should be between from 3 to 5 inclusive
+        //such that we don't exceed the time limit
+        for (int t = 10; t >=5; t--) {
+            if (t*elapsed_time > INDIGO_PSW_HASH_TIMELIMIT_UPPER * ONE_BILLION) continue;
+            time_cost = t;
+            break;
+        }
+    }
+    else {
+        //calculate the highest time cost that is bellow the time limit
+        // memory is bellow
+        time_cost = (INDIGO_PSW_HASH_TIMELIMIT_UPPER*ONE_BILLION)/elapsed_time;
+    }
+
 
 #endif
 
@@ -441,9 +461,7 @@ int create_key_derivation_settings()
     g_mkdir_with_parents(INDIGO_PSW_DIR, 0755);
     // printf("debug: memcost-> 1<<%lld, timecost->  %lld, mean_elapsed->%lf
     // \n",mem_cost,time_cost, mean_elapsed);
-    strcpy(filename, INDIGO_PSW_DIR);
-    strcat(filename, "/");
-    strcat(filename, INDIGO_PSW_HASH_SETTINGS_FILE);
+    strcpy(filename, INDIGO_PSW_DIR"/"INDIGO_PSW_HASH_SETTINGS_FILE);
     fp = fopen(filename, "wb");
     if (fp == NULL) {
         chdir(init_cwd);
@@ -473,8 +491,8 @@ int save_key_derivation_settings(uint8_t mem_cost, uint8_t time_cost)
     }
     chdir(xpath);
 
-    strcat(filename, "/");
-    strcat(filename, INDIGO_PSW_HASH_SETTINGS_FILE);
+    strcat(filename, "/"INDIGO_PSW_HASH_SETTINGS_FILE);
+
     settings.mem_cost = mem_cost;
     settings.time_cost = time_cost;
 
