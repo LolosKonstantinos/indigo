@@ -42,7 +42,7 @@ SOFTWARE.
 #include <assert.h>
 
 #define ONE_BILLION 1000000000ULL
-#define log2_ceil(n) (sizeof(uint64_t) * CHAR_BIT - __builtin_clz(n-1))
+#define log2_ceil(n) (sizeof(uint64_t) * CHAR_BIT - __builtin_clzll((uint64_t)(n-1)))
 #define pow2(n) (1 << (n))
 
 struct PSW_HASH_SETTINGS {
@@ -304,10 +304,10 @@ int create_key_derivation_settings()
     GlobalMemoryStatusEx(&ram);
     total_mem = ram.ullTotalPhys;
     max_mem_cost = floor(log2((double)total_mem / 4));
-    if (max_mem_cost > 30) {
-        max_mem_cost = 30;
+    if (max_mem_cost > INDIGO_PSW_HASH_MAX_MEM) {
+        max_mem_cost = INDIGO_PSW_HASH_MAX_MEM;
     }
-    if (max_mem_cost < 13) {
+    if (max_mem_cost < INDIGO_PSW_HASH_MIN_MEM) {
         return -max_mem_cost;
     }
     mem_cost = max_mem_cost;
@@ -344,7 +344,7 @@ int create_key_derivation_settings()
             }
         }
         if (mean_elapsed > INDIGO_PSW_HASH_TIMELIMIT_UPPER) {
-            if (mem_cost > 13) {
+            if (mem_cost > INDIGO_PSW_HASH_MIN_MEM) {
                 mem_cost--;
             }
             else if (time_cost > 1) {
@@ -358,7 +358,7 @@ int create_key_derivation_settings()
 #else
     int ret;
     char filename[48];
-    uint64_t time_cost = 1;
+    uint64_t time_cost = 3;
     uint64_t mem_cost;
     uint8_t max_mem_cost;
     PSW_HASH_SETTINGS settings;
@@ -369,7 +369,6 @@ int create_key_derivation_settings()
     struct timespec start = {0};
     struct timespec end = {0};
     uint64_t elapsed_time;
-    long double mean_elapsed;
     long page_size;
     long available_pages;
     int i;
@@ -379,18 +378,20 @@ int create_key_derivation_settings()
     page_size = sysconf(_SC_PAGESIZE);
     available_pages = sysconf(_SC_PHYS_PAGES);
     max_mem_cost = log2_ceil(page_size) + log2_ceil(available_pages) - 2;
-    if (max_mem_cost > 32) {
-        max_mem_cost = 32;
+    log_info("max memory cost is %d", max_mem_cost);
+
+    if (max_mem_cost > INDIGO_PSW_HASH_MAX_MEM) {
+        max_mem_cost = INDIGO_PSW_HASH_MAX_MEM;
     }
-    if (max_mem_cost < 13) {
+    if (max_mem_cost < INDIGO_PSW_HASH_MIN_MEM) {
         log_error("total available memory (%lld bytes) bellow minimum (%lld bytes)"
                   " hashing requirements for hashing | return %d",
-            available_pages * page_size, 1 << 13, max_mem_cost);
+            available_pages * page_size, 1 << INDIGO_PSW_HASH_MIN_MEM, max_mem_cost);
         return -max_mem_cost;
     }
 
     mem_cost = max_mem_cost;
-
+    log_info("max memory cost is 2^%d, %llu", mem_cost, 1ULL<<mem_cost);
     //find the highest memory cost that is time acceptable
     while (1) {
         clock_gettime(CLOCK_THREAD_CPUTIME_ID, &start);
@@ -399,18 +400,23 @@ int create_key_derivation_settings()
 
         clock_gettime(CLOCK_THREAD_CPUTIME_ID, &end);
         if (ret == -1) {
-            log_error("crypto_pwhash failed | return -2");
-            return -2;
+            log_warn("[create_key_derivation_settings] crypto_pwhash failed");
+            if (mem_cost > INDIGO_PSW_HASH_MIN_MEM) {
+                mem_cost--;
+                continue;
+            }
+            mem_cost = INDIGO_PSW_HASH_MIN_MEM;
+            break;
         }
 
         elapsed_time = (end.tv_sec - start.tv_sec) * ONE_BILLION + (end.tv_nsec - start.tv_nsec);
 
         if (elapsed_time > INDIGO_PSW_HASH_TIMELIMIT_UPPER * ONE_BILLION) {
-            if (mem_cost > 13) {
+            if (mem_cost > INDIGO_PSW_HASH_MIN_MEM) {
                 mem_cost--;
                 continue;
             }
-            mem_cost = 13;
+            mem_cost = INDIGO_PSW_HASH_MIN_MEM;
             break;
         }
 
@@ -421,7 +427,7 @@ int create_key_derivation_settings()
     //so we adjust it
 
     //time cost can be 1 if we have enough memory
-    if (mem_cost >= 29) time_cost = 1;
+    if (mem_cost >= 29) time_cost = 3;
     if (mem_cost <= 28 || mem_cost >= 25) {
         //time cost should be between from 3 to 5 inclusive
         //such that we don't exceed the time limit
@@ -445,6 +451,8 @@ int create_key_derivation_settings()
         // memory is bellow
         time_cost = (INDIGO_PSW_HASH_TIMELIMIT_UPPER*ONE_BILLION)/elapsed_time;
     }
+
+    log_debug("%d mem %d time", mem_cost, time_cost);
 
 
 #endif
@@ -519,8 +527,7 @@ int load_key_derivation_settings(PSW_HASH_SETTINGS *settings)
     FILE *fp;
     size_t len;
 
-    strcat(filename, "/");
-    strcat(filename, INDIGO_PSW_HASH_SETTINGS_FILE);
+    strcat(filename, "/"INDIGO_PSW_HASH_SETTINGS_FILE);
 
     fp = fopen(filename, "rb");
     if (fp == NULL) {
@@ -539,14 +546,14 @@ int load_key_derivation_settings(PSW_HASH_SETTINGS *settings)
 
     fread(settings, 1, sizeof(PSW_HASH_SETTINGS), fp);
     fclose(fp);
-    if (settings->mem_cost < 13) {
-        log_error("saved memory cost bellow minimum requirements %d < 13| return %d",
-            settings->mem_cost, INDIGO_ERROR_INCOMPATIBLE_FILE);
+    if (settings->mem_cost < INDIGO_PSW_HASH_MIN_MEM) {
+        log_error("saved memory cost bellow minimum requirements %d < %d| return %d",
+            settings->mem_cost, INDIGO_PSW_HASH_MIN_MEM,INDIGO_ERROR_INCOMPATIBLE_FILE);
         return INDIGO_ERROR_INCOMPATIBLE_FILE;
     }
-    if (settings->mem_cost > 30) {
-        log_error("saved memory cost above maximum requirements %d > 30| return %d",
-            settings->mem_cost, INDIGO_ERROR_INCOMPATIBLE_FILE);
+    if (settings->mem_cost > INDIGO_PSW_HASH_MAX_MEM) {
+        log_error("saved memory cost above maximum requirements %d > %d| return %d",
+            settings->mem_cost, INDIGO_PSW_HASH_MAX_MEM,INDIGO_ERROR_INCOMPATIBLE_FILE);
         return INDIGO_ERROR_INCOMPATIBLE_FILE;
     }
     if (settings->time_cost < crypto_pwhash_OPSLIMIT_MIN) {
@@ -577,21 +584,19 @@ int save_password_hash(const char *password, const uint64_t psw_len)
     PSW_HASH_SETTINGS psw_settings;
     FILE *fp = NULL;
     char psw_hash [crypto_pwhash_STRBYTES] = {0};
-    char *file_name = NULL;
     int ret;
     size_t lret;
-    char *init_cwd;
     char xpath[PATH_MAX];
 
     if (password == NULL || psw_len == 0) {
-        log_error("null password or 0 password length | return %d", INDIGO_ERROR_INVALID_PARAM);
+        log_error("[save_password_hash] null password or 0 password length | return %d", INDIGO_ERROR_INVALID_PARAM);
         return INDIGO_ERROR_INVALID_PARAM;
     }
 
     ret = load_key_derivation_settings(&psw_settings);
     if (ret != INDIGO_SUCCESS) {
         // possible file changed to incompatible values
-        log_error("load_key_derivation_settings() failed | return %d", ret);
+        log_error("[save_password_hash] load_key_derivation_settings() failed | return %d", ret);
         return ret;
     }
 
@@ -599,81 +604,59 @@ int save_password_hash(const char *password, const uint64_t psw_len)
     time_cost = psw_settings.time_cost;
 
     if (psw_len <= crypto_pwhash_PASSWD_MIN || psw_len >= crypto_pwhash_PASSWD_MAX) {
-        log_error("password length (%d) not in valid range [%d,%d] | return %d",
+        log_error("[save_password_hash] password length (%d) not in valid range [%d,%d] | return %d",
             psw_len,crypto_pwhash_PASSWD_MIN, crypto_pwhash_PASSWD_MAX, INDIGO_ERROR_INVALID_PARAM );
         return INDIGO_ERROR_INVALID_PARAM;
     }
 
-    ret = crypto_pwhash_str(psw_hash, password, psw_len, time_cost, 1 << mem_cost);
-
+    ret = crypto_pwhash_str(psw_hash, password, psw_len, (time_cost < 5) ? 5 : time_cost, ((size_t)1) << mem_cost);
     if (ret == -1) {
-        log_error("crypto_pwhash_str() failed | return %d", INDIGO_ERROR_SODIUM_ERROR);
+        log_debug("%d %d %d",(time_cost < 3) ? 3 : time_cost,mem_cost, psw_len);
+        log_error("[save_password_hash] crypto_pwhash_str() failed | return %d", INDIGO_ERROR_SODIUM_ERROR);
         return INDIGO_ERROR_SODIUM_ERROR;
     }
 
-    file_name = malloc(strlen(INDIGO_PSW_DIR) + strlen(INDIGO_PSW_HASH_FILE_NAME) + 2);
-    if (file_name == NULL) {
-        log_error("malloc failed allocating %lld bytes for password hash file name | return %d",
-            strlen(INDIGO_PSW_DIR) + strlen(INDIGO_PSW_HASH_FILE_NAME) + 2,  INDIGO_ERROR_NOT_ENOUGH_MEMORY_ERROR);
-        return INDIGO_ERROR_NOT_ENOUGH_MEMORY_ERROR;
-    }
-    strcpy(file_name, INDIGO_PSW_DIR"/"INDIGO_PSW_HASH_FILE_NAME);
-
-    init_cwd = g_get_current_dir();
     if (get_source_dir(xpath)) {
-        free(file_name);
-        log_error("g_get_current_dir() failed possibly not enough memory | return %d",
+        log_error("[save_password_hash] get_source_dir() failed | return %d",
             INDIGO_ERROR_NOT_ENOUGH_MEMORY_ERROR);
         return INDIGO_ERROR_NOT_ENOUGH_MEMORY_ERROR;
     }
-    chdir(xpath);
+    strcat(xpath, "/"INDIGO_PSW_DIR);
+    g_mkdir_with_parents(xpath, 0755);
 
-    g_mkdir_with_parents(INDIGO_PSW_DIR, 0755);
-
-    fp = fopen(file_name, "w");
+    strcat(xpath, "/"INDIGO_PSW_HASH_FILE_NAME);
+    fp = fopen(xpath, "w");
     if (fp == NULL) {
-        chdir(init_cwd);
-        g_free(init_cwd);
-        free(file_name);
-        log_error("failed opening file %s | return %d | errno %d", file_name, INDIGO_ERROR_FILE_NOT_FOUND, errno);
+        log_error("[save_password_hash] failed opening file %s | return %d | errno %d", xpath, INDIGO_ERROR_FILE_NOT_FOUND, errno);
         return INDIGO_ERROR_FILE_NOT_FOUND; // todo check errno
     }
 
     lret = fwrite(psw_hash, 1, crypto_pwhash_STRBYTES, fp);
     if (lret != crypto_pwhash_STRBYTES) {
-        chdir(init_cwd);
-        g_free(init_cwd);
-        free(file_name);
         fclose(fp);
         return INDIGO_ERROR;
     }
 
-    chdir(init_cwd);
-    g_free(init_cwd);
-    free(file_name);
     fclose(fp);
     return INDIGO_SUCCESS;
 }
 
 int load_password_hash(char **hash)
 {
-    char *file_name = NULL;
+    char file_name [PATH_MAX];
     char *psw_hash = NULL;
     size_t hash_len = 0;
     FILE *fp = NULL;
 
-    file_name = malloc(strlen(INDIGO_PSW_DIR) + strlen(INDIGO_PSW_HASH_FILE_NAME) + 2);
-    if (file_name == NULL) {
-        *hash = NULL;
-        log_error("malloc failed allocating %lld bytes for password hash file name | return %d ",
-            strlen(INDIGO_PSW_DIR) + strlen(INDIGO_PSW_HASH_FILE_NAME) + 2,  INDIGO_ERROR_NOT_ENOUGH_MEMORY_ERROR );
+    if (get_source_dir(file_name)) {
+        log_error("[save_password_hash] get_source_dir() failed | return %d",
+            INDIGO_ERROR_NOT_ENOUGH_MEMORY_ERROR);
         return INDIGO_ERROR_NOT_ENOUGH_MEMORY_ERROR;
     }
-    strcpy(file_name, INDIGO_PSW_DIR"/"INDIGO_PSW_HASH_FILE_NAME);
+    strcat(file_name, "/"INDIGO_PSW_DIR"/"INDIGO_PSW_HASH_FILE_NAME);
 
     fp = fopen(file_name, "r");
     if (fp == NULL) {
-        free(file_name);
         *hash = NULL;
         log_error("failed opening file %s | return %d | errno %d", file_name, INDIGO_ERROR_FILE_NOT_FOUND, errno);
         return INDIGO_ERROR_FILE_NOT_FOUND; // todo check errno
@@ -687,7 +670,6 @@ int load_password_hash(char **hash)
         printf("psw_hash incompatible length");
         fflush(stdout);
         free(psw_hash);
-        free(file_name);
         fclose(fp);
         *hash = NULL;
         log_error("password hash has incompatible length %d while max length %d | return %d",
@@ -699,7 +681,6 @@ int load_password_hash(char **hash)
     if (psw_hash == NULL) {
         free(psw_hash);
         fclose(fp);
-        free(file_name);
         *hash = NULL;
         log_error("malloc failed allocating %lld bytes for password hash | return %d",
             crypto_pwhash_STRBYTES + 1, INDIGO_ERROR_NOT_ENOUGH_MEMORY_ERROR);
@@ -710,7 +691,6 @@ int load_password_hash(char **hash)
     psw_hash[crypto_pwhash_STRBYTES - 1] = '\0';
     *hash = psw_hash;
 
-    free(file_name);
     fclose(fp);
     return INDIGO_SUCCESS;
 }
