@@ -7,28 +7,31 @@
 #include <QPushButton>
 #include <QGridLayout>
 #include <RoundedButton.h>
+#include <GenericLabel.h>
 
 
 class VerifyWindow : public QWidget {
     Q_OBJECT
 public:
-    explicit VerifyWindow(QWidget *parent = nullptr);
-    void *get_master_key();
+    explicit VerifyWindow(void **masterKey,QWidget *parent = nullptr);
 private slots:
     void onPasswordSubmit();
 signals:
     void masterKeyCreated();
     void passwordValidationFailed();
+    void resetUserPassword();
+    void createOneTimeKeys();
 
 private:
     QGridLayout *m_gridLayout;
     QLineEdit *m_pswEdit;
     RoundedButton *m_loginButton;
-    QLabel *m_errorLabel;
-    QLabel *m_welcomeLabel;
-    QLabel *m_promptLabel;
+    RoundedButton *m_forgotPasswordButton;
+    RoundedButton *m_tempSessionButton;
+    GenericLabel *m_errorLabel;
+    GenericLabel *m_welcomeLabel;
 
-    void *master_key;
+    void **master_key;
 
     int validatePassword();
 };

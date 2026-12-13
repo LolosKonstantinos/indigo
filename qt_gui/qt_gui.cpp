@@ -4,10 +4,16 @@
 
 Qt_gui::Qt_gui(int argc, char ** argv)
 {
-    app = new QApplication(argc, argv);
-
+    this->app = new QApplication(argc, argv);
+    this->mainView = new MainView();
 }
 Qt_gui::~Qt_gui()
 {
-    delete app;
+    delete this->mainView;
+    delete this->app;
+}
+
+int Qt_gui::run()
+{
+    return QApplication::exec();
 }

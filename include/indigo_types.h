@@ -430,10 +430,12 @@ inline unsigned char color_get_blue(const indigo_rgb_color_t color){
 
 
 #define INDIGO_COLOR_INDIGO             ((indigo_rgb_color_t){.red = 0x09, .green = 0x1f, .blue = 0x92})
+#define INDIGO_COLOR_INDIGO_MEDIUM      ((indigo_rgb_color_t){.red = 0x2c, .green = 0x50, .blue = 0xf2})
 #define INDIGO_COLOR_INDIGO_LIGHT       ((indigo_rgb_color_t){.red = 0x45, .green = 0x65, .blue = 0xf3})
 #define INDIGO_COLOR_INDIGO_EXTRA_LIGHT ((indigo_rgb_color_t){.red = 0x9a, .green = 0xaa, .blue = 0xf9})
 #define INDIGO_COLOR_LIGHT_PEACH        ((indigo_rgb_color_t){.red = 0xf2, .green = 0xce, .blue = 0xc1})
-#define INDIGO_COLOR_DARK_BLUE          ((indigo_rgb_color_t){.red = 0x00, .green = 0x57, .blue = 0x91})
+#define INDIGO_COLOR_MEDIUM_BLUE        ((indigo_rgb_color_t){.red = 0x2d, .green = 0x7c, .blue = 0xeb})
+#define INDIGO_COLOR_DARK_BLUE          ((indigo_rgb_color_t){.red = 0x07, .green = 0x67, .blue = 0xc0})
 #define INDIGO_COLOR_TEAL               ((indigo_rgb_color_t){.red = 0x00, .green = 0x91, .blue = 0x85})
 #define INDIGO_COLOR_PINK               ((indigo_rgb_color_t){.red = 0xff, .green = 0xaf, .blue = 0xbb})
 #define INDIGO_COLOR_LIGHT_MINT         ((indigo_rgb_color_t){.red = 0xad, .green = 0xf2, .blue = 0xd2})

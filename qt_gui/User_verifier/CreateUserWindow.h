@@ -2,12 +2,11 @@
 #define INDIGO_CREATEUSERWINDOW_H
 
 #include <QWidget>
-#include <QLabel>
+#include <GenericLabel.h>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QGridLayout>
 #include <RoundedButton.h>
-#include <indigo_types.h>
 
 class CreateUserWindow : public QWidget{
     Q_OBJECT
@@ -31,8 +30,8 @@ private:
     QLineEdit *m_pswEdit2;
     QLineEdit *m_usernameEdit;
     RoundedButton *m_submitButton;
-    QLabel *m_errorLabel;
-    QLabel *m_welcomeLabel;
+    GenericLabel *m_errorLabel;
+    GenericLabel *m_welcomeLabel;
 };
 
 #endif // INDIGO_CREATEUSERWINDOW_H

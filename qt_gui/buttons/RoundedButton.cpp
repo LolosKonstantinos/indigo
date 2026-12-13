@@ -6,7 +6,7 @@
 RoundedButton::RoundedButton(
         QColor c_text, QColor c_background,
         QColor highlightText, QColor highlightBackground,
-        QColor pressedText, QColor pressedBackground, int radius, QString str) :QPushButton(str)
+        QColor pressedText, QColor pressedBackground, int radius, QString str, QWidget *parent) :QPushButton(str,parent)
 {
     this->m_textColor = c_text;
     this->m_backgroundColor = c_background;
@@ -20,7 +20,7 @@ RoundedButton::RoundedButton(
 RoundedButton::RoundedButton(
         QColor c_text, QColor c_background,
         QColor highlightText, QColor highlightBackground,
-        int radius, QString str) :QPushButton(str)
+        int radius, QString str, QWidget *parent) :QPushButton(str,parent)
 {
     this->m_textColor = c_text;
     this->m_backgroundColor = c_background;
@@ -31,7 +31,7 @@ RoundedButton::RoundedButton(
     this->m_radius = radius;
 }
 
-RoundedButton::RoundedButton(QColor c_text, QColor c_background, int radius, QString str) :QPushButton(str)
+RoundedButton::RoundedButton(QColor c_text, QColor c_background, int radius, QString str, QWidget *parent) :QPushButton(str,parent)
 {
     this->m_textColor = c_text;
     this->m_backgroundColor = c_background;

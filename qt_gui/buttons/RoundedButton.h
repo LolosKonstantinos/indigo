@@ -12,12 +12,12 @@ public:
         QColor c_text, QColor c_background,
         QColor highlightText, QColor highlightBackground,
         QColor pressedText, QColor pressedBackground,
-        int radius = DEFAULT_RADIUS, QString str = "");
+        int radius = DEFAULT_RADIUS, QString str = "", QWidget *parent = nullptr);
     explicit RoundedButton(
         QColor c_text, QColor c_background,
         QColor highlightText, QColor highlightBackground,
-        int radius = DEFAULT_RADIUS, QString str = "");
-    explicit RoundedButton(QColor c_text, QColor c_background, int radius = DEFAULT_RADIUS, QString str = "");
+        int radius = DEFAULT_RADIUS, QString str = "", QWidget *parent = nullptr);
+    explicit RoundedButton(QColor c_text, QColor c_background, int radius = DEFAULT_RADIUS, QString str = "", QWidget *parent = nullptr);
 
 protected:
     void paintEvent(QPaintEvent *event) override;

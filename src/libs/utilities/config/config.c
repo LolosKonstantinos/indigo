@@ -135,11 +135,13 @@ int set_username(char username[MAX_USERNAME_LEN * sizeof(uint32_t) + 1])
 {
     FILE *fp = NULL;
     size_t ret;
-    char filename[32] = INDIGO_USER_DIR;
+    char filename[PATH_MAX];
 
+    get_source_dir(filename);
+    strcat(filename, "/"INDIGO_USER_DIR);
     g_mkdir_with_parents(INDIGO_USER_DIR, 0755);
 
-    fp = fopen(strcat(filename, INDIGO_USERNAME_FILE_NAME), "wb");
+    fp = fopen(strcat(filename, "/"INDIGO_USERNAME_FILE_NAME), "w");
     if (!fp) {
         log_error("[set_username] failed to open file %s as username file | return %d | errno %d", filename,
                   INDIGO_ERROR_CAN_NOT_OPEN_FILE, errno);
@@ -147,8 +149,8 @@ int set_username(char username[MAX_USERNAME_LEN * sizeof(uint32_t) + 1])
     }
     username[MAX_USERNAME_LEN * sizeof(uint32_t)] = '\0';
 
-    ret = fwrite(username, 1, strlen(username) + 1, fp);
-    if (ret != strlen(username) + 1) {
+    ret = fwrite(username, 1, strlen(username), fp);
+    if (ret != strlen(username)) {
         log_error("[set_username] failed to write username (%s) to file | return %d | errno %d", username, INDIGO_ERROR,
                   errno);
         fclose(fp);

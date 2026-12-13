@@ -12,14 +12,20 @@
 class User_verifier : public QWidget {
     Q_OBJECT
 public:
-    explicit User_verifier(QWidget *parent);
+    explicit User_verifier(void **masterKey, QWidget *parent = nullptr);
 
     int run();
-    void* get_master_key();
 
 private slots:
+    void onSettingsCreation();
     void onUserCreation();
     void onMasterKeyCreation();
+    void onOneTimeSession();
+    void onPasswordReset();
+
+signals:
+    void userVerified();
+    void verifierError();
 
 private:
     QLayout *m_layout;
@@ -29,7 +35,7 @@ private:
     CreateUserWindow* m_userWindow;
     VerifyWindow* m_verifyWindow;
 
-    void *master_key;
+    void **master_key;
 };
 
 #endif // INDIGO_USER_VERIFIER_H

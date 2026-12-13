@@ -4,15 +4,20 @@
 #include <indigo_errors.h>
 #include <logger.h>
 
-User_verifier::User_verifier(QWidget *parent) :QWidget(parent)
+User_verifier::User_verifier(void **masterKey, QWidget *parent) :QWidget(parent)
 {
-    this->m_layout = new QVBoxLayout();
-    this->m_stack = new QStackedWidget();
-    this->m_settingsWindow = new SettingsWindow();
-    this->m_userWindow = new CreateUserWindow();
-    this->m_verifyWindow = new VerifyWindow();
+    setFixedSize(427,550);
 
-    this->master_key = nullptr;
+    if (masterKey == nullptr) QApplication::exit(-999);
+    this->master_key = masterKey;
+
+    this->m_layout = new QVBoxLayout(this);
+    this->m_stack = new QStackedWidget(this);
+    this->m_settingsWindow = new SettingsWindow(this);
+    this->m_userWindow = new CreateUserWindow(this);
+    this->m_verifyWindow = new VerifyWindow(masterKey,this);
+
+
 
     m_stack->addWidget(this->m_settingsWindow);
     m_stack->addWidget(this->m_userWindow);
@@ -22,6 +27,7 @@ User_verifier::User_verifier(QWidget *parent) :QWidget(parent)
 
     connect(this->m_userWindow, &CreateUserWindow::createdUser, this, &User_verifier::onUserCreation);
     connect(this->m_verifyWindow, &VerifyWindow::masterKeyCreated, this, &User_verifier::onMasterKeyCreation);
+    connect(this->m_settingsWindow, &SettingsWindow::settingsCreated, this, &User_verifier::onSettingsCreation);
 }
 
 
@@ -48,33 +54,50 @@ int User_verifier::run()
                 return ret;
             }
         }
-
-        this->m_stack->setCurrentWidget(this->m_userWindow);
-        return 0;
-    }
-    this->m_stack->setCurrentWidget(this->m_verifyWindow);
-    if (signing_key_pair_exists() == 0) {
-        ret = create_signing_key_pair(master_key);
-        if (ret) {
-            log_error("[verify_user] create_signing_key_pair() failed | return %d", ret);
-            sodium_free(master_key);
+        else {
+            this->m_stack->setCurrentWidget(this->m_userWindow);
         }
     }
+    else {
+        this->m_stack->setCurrentWidget(this->m_verifyWindow);
+    }
     return ret;
+}
+
+void User_verifier::onSettingsCreation()
+{
+    this->m_stack->setCurrentWidget(this->m_userWindow);
+
 }
 
 void User_verifier::onUserCreation()
 {
     this->m_stack->setCurrentWidget(this->m_verifyWindow);
-
 }
 
 void User_verifier::onMasterKeyCreation()
 {
-    this->master_key = this->m_verifyWindow->get_master_key();
+    int ret;
+    if (signing_key_pair_exists() == 0) {
+        ret = create_signing_key_pair(*master_key);
+        if (ret) {
+            log_error("[verify_user] create_signing_key_pair() failed | return %d", ret);
+            sodium_free(*master_key);
+            *master_key = nullptr;
+            emit verifierError();
+        }
+    }
+    this->master_key = nullptr;
+    deleteLater();
 }
 
-void *User_verifier::get_master_key()
+void User_verifier::onOneTimeSession()
 {
-    return this->master_key;
+    this->master_key = nullptr;
+    deleteLater();
+}
+
+void User_verifier::onPasswordReset()
+{
+    this->m_stack->setCurrentWidget(this->m_userWindow);
 }
