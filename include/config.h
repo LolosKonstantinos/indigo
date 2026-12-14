@@ -29,8 +29,6 @@ extern "C" {
 
 #include <indigo_types.h>
 #include <binary_tree.h>
-#include <indigo_types.h>
-#include <sys/types.h>
 
 /*THIS LIBRARY CONTAINS ALL FUNCTIONS AND TYPES CONCERNING USER AND PROGRAM DATA MANAGEMENT*/
 

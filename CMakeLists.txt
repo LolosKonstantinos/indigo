@@ -10,11 +10,12 @@ set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
+option(ASAN "enable address sanitizers" OFF)
+#option(STATIC_SODIUM "Link libsodium statically" OFF)
+
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(GLIB REQUIRED IMPORTED_TARGET glib-2.0)
 pkg_check_modules(SODIUM REQUIRED IMPORTED_TARGET libsodium)
-
-option(ASAN "enable address sanitizers" OFF)
 
 if(LINUX)
     if(ASAN)

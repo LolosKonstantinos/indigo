@@ -3,7 +3,6 @@
 #include "User_verifier.h"
 #include "config.h"
 #include "indigo_errors.h"
-#include "log.h"
 #include "logger.h"
 
 #include <QApplication>

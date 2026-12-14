@@ -21,6 +21,22 @@ target_link_libraries(${PROJECT_NAME}_tui PRIVATE indigo_core
                                                   ui
                                                   verify_user_tui
 )
+
+target_link_libraries(${PROJECT_NAME}_gui PRIVATE indigo_core
+                                                  crypto_utils
+                                                  queue
+                                                  binary_tree
+                                                  PkgConfig::SODIUM
+                                                  logger
+                                                  tp_logger
+                                                  config
+                                                  event_flags
+                                                  hash_table
+                                                  gui_api
+)
+
 if(WIN32)
     target_link_libraries(${PROJECT_NAME}_tui PRIVATE ws2_32 IPHLPAPI)
+    target_link_libraries(${PROJECT_NAME}_gui PRIVATE ws2_32 IPHLPAPI)
+
 endif ()

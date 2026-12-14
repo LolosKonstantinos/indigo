@@ -29,11 +29,12 @@ extern "C" {
 
 #include "ducktable.h"
 #include "goosetable.h"
+#include <set.h>
 
-#include <sodium/crypto_kem.h>
-#include <sodium/utils.h>
-#include <sys/stat.h>
-#include <sys/types.h>
+#include <sodium.h>
+#include <stdint.h>
+#include <stdalign.h>
+
 #ifdef _WIN32
 #include <winsock2.h>
 #define NAME_MAX MAX_PATH
@@ -43,12 +44,7 @@ extern "C" {
 #include <string.h>
 #include <sys/socket.h>
 #endif
-#include <sodium/crypto_aead_xchacha20poly1305.h>
-#include <sodium/crypto_sign.h>
-#include <stdint.h>
-#include <stdio.h>
-#include <stdalign.h>
-#include <set.h>
+
 
 /*GLOBAL DEFINITIONS*/
 #define FORCE_INLINE inline __attribute__((always_inline))

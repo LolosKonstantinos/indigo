@@ -12,8 +12,6 @@ VerifyWindow::VerifyWindow(void **masterKey, QWidget *parent) :QWidget(parent)
 
     this->master_key = masterKey;
 
-    setWindowTitle("Indigo Verifier");
-
 
     m_loginButton = new RoundedButton(indigo_color_to_QColor(INDIGO_COLOR_OFF_WHITE), indigo_color_to_QColor(INDIGO_COLOR_MEDIUM_BLUE)
         ,indigo_color_to_QColor(INDIGO_COLOR_OFF_WHITE), indigo_color_to_QColor(INDIGO_COLOR_DARK_BLUE),

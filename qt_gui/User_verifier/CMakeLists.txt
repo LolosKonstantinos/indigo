@@ -15,15 +15,13 @@ add_library(user_verifier STATIC User_verifier.cpp
 
 target_link_libraries(user_verifier PRIVATE
         Qt${QT_VERSION_MAJOR}::Widgets
-        buttons
-        labels
         crypto_utils
         PkgConfig::SODIUM
         indigo_types
         indigo_errors
         logger
-        tp_logger
         config
 )
 
+target_link_libraries(user_verifier PUBLIC buttons labels)
 target_include_directories(user_verifier PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})

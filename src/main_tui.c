@@ -90,12 +90,6 @@ int main(int argc, char *argv[])
 
     setlocale(LC_ALL, "");
 
-    ret = verify_user(&master_key);
-    if (ret) {
-        log_fatal("[main] verify_user() failed\n");
-        return ret;
-    }
-
     inet_pton(AF_INET, MULTICAST_ADDR, &multicast_addr);
     port = PORT;
 

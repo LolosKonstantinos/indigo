@@ -7,6 +7,7 @@
 User_verifier::User_verifier(void **masterKey, QWidget *parent) :QWidget(parent)
 {
     setFixedSize(427,550);
+    setWindowTitle("Indigo Verifier");
 
     if (masterKey == nullptr) QApplication::exit(-999);
     this->master_key = masterKey;
@@ -16,7 +17,6 @@ User_verifier::User_verifier(void **masterKey, QWidget *parent) :QWidget(parent)
     this->m_settingsWindow = new SettingsWindow(this);
     this->m_userWindow = new CreateUserWindow(this);
     this->m_verifyWindow = new VerifyWindow(masterKey,this);
-
 
 
     m_stack->addWidget(this->m_settingsWindow);

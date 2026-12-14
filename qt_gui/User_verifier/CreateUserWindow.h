@@ -1,11 +1,9 @@
 #ifndef INDIGO_CREATEUSERWINDOW_H
 #define INDIGO_CREATEUSERWINDOW_H
 
-#include <QWidget>
-#include <GenericLabel.h>
 #include <QLineEdit>
-#include <QPushButton>
 #include <QGridLayout>
+#include <GenericLabel.h>
 #include <RoundedButton.h>
 
 class CreateUserWindow : public QWidget{

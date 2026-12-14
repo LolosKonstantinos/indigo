@@ -20,12 +20,13 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 
+#include "indigo_api.h"
+#include "indigo_private_api.h"
+
 #include <pthread.h>
 #include <stdatomic.h>
 #include <event_flags.h>
 #include <queue.h>
-#include "indigo_api.h"
-#include "indigo_private_api.h"
 
 #include "config.h"
 

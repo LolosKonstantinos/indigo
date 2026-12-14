@@ -5,7 +5,10 @@
 extern "C" {
 #endif
 
+int init_gui(int argc, char **argv);
 int verify_user(void **master_key);
+
+int start_indigo_ui();
 
 #ifdef __cplusplus
 }

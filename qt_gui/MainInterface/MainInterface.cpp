@@ -1,5 +1,8 @@
-//
-// Created by constantin on 12/8/26.
-//
-
 #include "MainInterface.h"
+#include <indigo_api.h>
+
+MainInterface::MainInterface(QWidget *parent) : QMainWindow(parent)
+{
+    setWindowTitle("Indigo");
+    
+}

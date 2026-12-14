@@ -23,11 +23,13 @@ SOFTWARE.
 #ifndef INDIGO_UI_API_H
 #define INDIGO_UI_API_H
 
-#include "binary_tree.h"
-#include <queue.h>
-#include <pthread.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#include <stdlib.h>
 #include <stdint.h>
-#include <sodium/crypto_sign.h>
+#include <sodium.h>
 
 #define MAX_USERNAME_LEN 32
 
@@ -93,5 +95,9 @@ int register_remote_device_status(unsigned char id[crypto_sign_PUBLICKEYBYTES], 
 int broadcast_init_packet();
 int terminate_indigo();
 int send_packet_to_dev(void *data, size_t data_size, unsigned char id[crypto_sign_PUBLICKEYBYTES]);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif // INDIGO_UI_API_H
