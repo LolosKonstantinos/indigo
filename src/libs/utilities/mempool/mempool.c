@@ -26,8 +26,7 @@ SOFTWARE.
 
 #include "mempool.h"
 
-#include "../../../../third_party/log.c/log.h"
-
+#include "log.h"
 #include <pthread.h>
 #include <math.h>
 #include <stdint.h>
