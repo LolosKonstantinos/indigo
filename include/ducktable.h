@@ -67,7 +67,7 @@ SOFTWARE.
  *
  *  if we don't find a successful key comparison we move to the next block in a circular way.
  *
- *  if we haven't found the key yet but there is a dead cell or an empty cell then the key does not exist in the table
+ *  if we haven't found the key yet but there is an empty cell then the key does not exist in the table
  *
  */
 
@@ -75,7 +75,7 @@ SOFTWARE.
 extern "C" {
 #endif
 
-#include "hash_functions.h"
+#include <stdint.h>
 
 #ifndef FORCE_INLINE
 #define FORCE_INLINE inline __attribute__((always_inline))
@@ -99,11 +99,29 @@ typedef struct ducktable_iterator_t ducktable_iterator_t;
 ducktable_t *new_ducktable(int key_size, int key_offset, int data_size, uint64_t init_size);
 void free_ducktable(ducktable_t *ducktable);
 
-int ducktable_search(ducktable_t *ducktable,const char *restrict key);
+/*Search Functions*/
+
+//Determine if a key exist the ducktable.
+//
+//Returns boolean DT_FOUND and DT_NOT_FOUND.
+int ducktable_search(ducktable_t *ducktable, const char *key);
+//Determine if a key exists in the ducktable,
+//while returning a copy of the found data.
+//
+//Returns boolean DT_FOUND and DT_NOT_FOUND
+//and copies the associated data
 int ducktable_retrieve(ducktable_t *ducktable, const char *key, void *data);
-int ducktable_access(ducktable_t *ducktable,const char *restrict key, void **data);
-int ducktable_insert(ducktable_t *ducktable, const char *restrict data);
-int ducktable_remove(ducktable_t *ducktable,const char *restrict key);
+//Determine if a key exists in the ducktable,
+//while returning the pointer of the found data.
+//
+//Returns boolean DT_FOUND and DT_NOT_FOUND
+//and the address of the associated data via pointer
+//
+//NOTE: the returned pointer is valid for as long the ducktable is unmodified
+int ducktable_access(ducktable_t *ducktable, const char *key, void **data);
+
+int ducktable_insert(ducktable_t *ducktable, const char *data);
+int ducktable_remove(ducktable_t *ducktable, const char *key);
 
 void ducktable_lock(ducktable_t *ducktable);
 void ducktable_unlock(ducktable_t *ducktable);
@@ -111,11 +129,12 @@ void ducktable_unlock(ducktable_t *ducktable);
 /*Thread Safe variants
  * these functions should be the exact same, but they lock and unlock automatically.
  * essentially these are convenience functions
+ * NOTE: do NOT call these functions while the table is locked
  */
 
-int ducktable_insert_ts(ducktable_t *ducktable, const char *restrict data);
-int ducktable_remove_ts(ducktable_t *ducktable,const char *restrict key);
-int ducktable_search_ts(ducktable_t *ducktable,const char *restrict key);
+int ducktable_insert_ts(ducktable_t *ducktable, const char *data);
+int ducktable_remove_ts(ducktable_t *ducktable, const char *key);
+int ducktable_search_ts(ducktable_t *ducktable, const char *key);
 int ducktable_retrieve_ts(ducktable_t *ducktable, const char *key, void *data);
 
 // void ducktable_read_lock(ducktable_t *ducktable);
@@ -126,8 +145,12 @@ int ducktable_rehash(ducktable_t *ducktable);
 /*NOTE on iterator usage
  * if thread safe behavior is needed
  * lock the ducktable before creating the iterator
- * and unlock when you have freed the iterator
+ * and unlock when you have freed the iterator.
+ * IMPORTANT: DO NOT call any ducktable function,
+ *            other than the iterator functions,
+ *            while iterating though the table.
  */
+
 int new_ducktable_iterator(ducktable_t *goosetable,ducktable_iterator_t **iterator);
 void free_ducktable_iterator(ducktable_iterator_t **iterator);
 int ducktable_has_next(ducktable_iterator_t *iterator);
