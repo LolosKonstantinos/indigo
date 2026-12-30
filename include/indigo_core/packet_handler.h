@@ -51,7 +51,6 @@ typedef struct PACKET_HANDLER_ARGS {
     QUEUE *send_queue;
     EFLAG *send_flag;
     ducktable_t *device_table;
-    tree_t *known_keys_tree;
     mempool_t *mempool;
     signing_key_pair_t *sign_keys;
     socket_ll *sockets;
@@ -77,11 +76,11 @@ int create_client_session(const packet_t *packet, const packet_info_t *packet_in
                           ducktable_t *session_table, QUEUE *send_queue, EFLAG *send_flag);
 
 int init_packet_routine(packet_t *packet, packet_info_t *packet_info, ducktable_t *dev_table, tree_t *xsr_tree,
-                        tree_t *known_keys_tree, char username[MAX_USERNAME_LEN * sizeof(uint32_t) + 1],
-                        signing_key_pair_t *signing_keys, socket_ll *sockets, EFLAG *flag);
+                        char username[MAX_USERNAME_LEN * sizeof(uint32_t) + 1], signing_key_pair_t *signing_keys,
+                        socket_ll *sockets, EFLAG *flag);
 
 int signing_request_routine(packet_t *packet, packet_info_t *packet_info, ducktable_t *dev_table, tree_t *xsr_tree,
-                            tree_t *known_keys_tree, signing_key_pair_t *signing_keys, socket_ll *sockets, EFLAG *flag);
+                            signing_key_pair_t *signing_keys, socket_ll *sockets, EFLAG *flag);
 
 int signing_response_routine(packet_t *packet, packet_info_t *packet_info, ducktable_t *dev_table, tree_t *xsr_tree,
                              signing_key_pair_t *signing_keys, socket_ll *sockets, EFLAG *flag);

@@ -32,6 +32,7 @@ extern "C" {
 #include <set.h>
 
 #include <sodium.h>
+#include <stdio.h>
 #include <stdint.h>
 #include <stdalign.h>
 
@@ -68,10 +69,11 @@ extern "C" {
 #define INDIGO_SIGN_KEY_FILE_NAME "sign.dat"
 #define INDIGO_PSW_HASH_FILE_NAME "psw-hash.txt"
 #define INDIGO_PSW_HASH_SETTINGS_FILE "psw-hash-settings.dat"
-#define INDIGO_KNOWN_KEYS_FILE_NAME "known-keys.dat" // TODO: use database (sqlite3)
 #define INDIGO_USERNAME_FILE_NAME "username.txt"
 #define INDIGO_SETTINGS_FILE_NAME "settings.conf"
 #define INDIGO_LOG_FILE_NAME "log"
+#define INDIGO_DATABASE_DIR "config/database"
+#define INDIGO_DATABASE_FILE_NAME "indigo.sqlite3"
 
 #ifndef INDIGO_PLUGIN_DIR
 #define INDIGO_PLUGIN_DIR "plugins"
@@ -330,11 +332,6 @@ typedef struct sessions_t {
     ducktable_t *recv_sessions;
     goosetable_t *send_sessions;
 }sessions_t;
-
-typedef struct known_key_t {
-    unsigned char key[crypto_sign_PUBLICKEYBYTES];
-    uint64_t status;
-} known_key_t;
 
 typedef struct ui_file_t {
     char name[NAME_MAX + 1];

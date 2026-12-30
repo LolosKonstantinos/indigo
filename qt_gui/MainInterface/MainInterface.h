@@ -1,15 +1,19 @@
 #ifndef INDIGO_MAININTERFACE_H
 #define INDIGO_MAININTERFACE_H
 
-#include <QMainWindow>
+#include <QWidget>
+#include <QGridLayout>
+#include <QStackedWidget>
 #include <indigo_api.h>
 
-class MainInterface : public QMainWindow {
+class MainInterface : public QWidget {
     Q_OBJECT
 public:
-    MainInterface(QWidget *parent = nullptr);
+    explicit MainInterface(QWidget *parent = nullptr);
 
 private:
+    QGridLayout *m_layout;
+    QStackedWidget *m_mainViewStack;
 
 };
 

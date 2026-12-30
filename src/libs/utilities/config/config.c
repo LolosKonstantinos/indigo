@@ -40,6 +40,9 @@ SOFTWARE.
 #include "indigo_errors.h"
 #include "indigo_types.h"
 
+static pthread_mutex_t database_mutex = PTHREAD_MUTEX_INITIALIZER;
+static sqlite3 *database = NULL;
+
 int load_username(char username[MAX_USERNAME_LEN * sizeof(uint32_t) + 1])
 {
     FILE *fp = NULL;
@@ -160,177 +163,7 @@ int set_username(char username[MAX_USERNAME_LEN * sizeof(uint32_t) + 1])
     fclose(fp);
     return 0;
 }
-int load_known_keys(tree_t *known_keys)
-{
-    size_t ret;
-    void *salt;
-    char file_name[PATH_MAX];
-    FILE *fp_kkeys;
-    known_key_t known_key;
-    size_t debug_count = 0;
 
-    if (!known_keys) {
-        log_error("[load_known_keys] null parameter");
-        return -1;
-    }
-
-    get_source_dir(file_name);
-    file_name[PATH_MAX - 1] = '\0';
-    strncat(file_name, "/" INDIGO_CONFIG_DIR, PATH_MAX - strlen(file_name));
-    g_mkdir_with_parents(file_name, 0755);
-    strncat(file_name, "/" INDIGO_KNOWN_KEYS_FILE_NAME, PATH_MAX - strlen(file_name));
-    if (access(file_name, F_OK)) {
-        log_warn("[load_known_keys] known key file was not found | return %d | errno %d", INDIGO_ERROR_FILE_NOT_FOUND,
-                 errno);
-        return INDIGO_ERROR_FILE_NOT_FOUND;
-    }
-
-    fp_kkeys = fopen(file_name, "r");
-    if (!fp_kkeys) {
-        log_error("[load_known_keys] failed to open file %s | return %d | errno %d", file_name,
-                  INDIGO_ERROR_FILE_NOT_FOUND, errno);
-        return INDIGO_ERROR_CAN_NOT_OPEN_FILE;
-    }
-
-    while (ret = fread(&known_key, sizeof(known_key_t), 1, fp_kkeys), ret == 1) {
-        ret = known_keys->insert(known_keys, &known_key);
-        if (ret == 0)
-            debug_count++;
-    }
-    fclose(fp_kkeys);
-    log_debug("[load_known_keys] loaded %llu keys", debug_count);
-    return 0;
-}
-int insert_known_key(tree_t *known_keys, unsigned char key[crypto_sign_PUBLICKEYBYTES], uint64_t status)
-{
-    known_key_t known_key;
-    memcpy(known_key.key, key, crypto_sign_PUBLICKEYBYTES);
-    known_key.status = status;
-    return known_keys->insert(known_keys, &known_key);
-}
-int save_known_key(unsigned char key[crypto_sign_PUBLICKEYBYTES], const uint64_t status)
-{
-    FILE *fp;
-    char file_name[PATH_MAX];
-    size_t ret;
-    known_key_t kk = {0};
-
-    get_source_dir(file_name);
-    file_name[PATH_MAX - 1] = '\0';
-    strncat(file_name, "/" INDIGO_CONFIG_DIR "/" INDIGO_KNOWN_KEYS_FILE_NAME, PATH_MAX - strlen(file_name));
-
-    fp = fopen(file_name, "a");
-    if (!fp) {
-        log_error("[save_known_key] failed to open file %s | return %d | errno %d", file_name,
-                  INDIGO_ERROR_CAN_NOT_OPEN_FILE, errno);
-        return INDIGO_ERROR_CAN_NOT_OPEN_FILE;
-    }
-    memcpy(kk.key, key, crypto_sign_PUBLICKEYBYTES);
-    kk.status = status;
-    ret = fwrite(&kk, sizeof(known_key_t), 1, fp);
-    if (ret != 1) {
-        fclose(fp);
-        log_error("[save_known_key] failed to write known key to file | return %d | errno %d", INDIGO_ERROR, errno);
-        return INDIGO_ERROR;
-    }
-    fclose(fp);
-    return 0;
-}
-int ins_known_key(tree_t *known_keys, unsigned char key[crypto_sign_PUBLICKEYBYTES], uint64_t status)
-{
-    int ret = insert_known_key(known_keys, key, status);
-    if (ret < 0) {
-        log_error("[ins_known_key] failed to insert known key | return %d", ret);
-        return ret;
-    }
-    // if it returns positive then it already exists in the file
-    if (ret > 0) {
-        log_debug("[ins_known_key] already exists");
-        return 0;
-    }
-
-    ret = save_known_key(key, status);
-    if (ret) {
-        log_error("[ins_known_key] save_known_key() failed to save known key | return %d", ret);
-        return ret;
-    }
-    return 0;
-}
-
-int edit_known_key(tree_t *known_keys, unsigned char key[crypto_sign_PUBLICKEYBYTES], uint64_t status)
-{
-    FILE *fp;
-    char file_name[PATH_MAX];
-    int file_descriptor;
-    size_t ret;
-    known_key_t known_key;
-    known_key_t *found_key;
-
-    // edit the tree
-    memcpy(known_key.key, key, crypto_sign_PUBLICKEYBYTES);
-    ret = known_keys->search_pin(known_keys, &known_key, (void **)&found_key);
-    if (ret == 0) {
-        tree_unlock(known_keys);
-        log_error("[edit_known_key] search_pin() failed to find key | return %d", INDIGO_ERROR);
-        return INDIGO_ERROR;
-    }
-    found_key->status = status;
-    known_keys->search_release(known_keys);
-
-    // edit the file
-    file_name[0] = '\0';
-    get_source_dir(file_name);
-    strcat(file_name, "/" INDIGO_CONFIG_DIR "/" INDIGO_KNOWN_KEYS_FILE_NAME);
-
-    if (access(file_name, F_OK)) {
-        // if the file does not exist we create it
-        file_descriptor = open(file_name, O_RDWR | O_CREAT, S_IRUSR + S_IWUSR + S_IRGRP + S_IWGRP + S_IROTH);
-        if (file_descriptor == -1) {
-            log_error("[edit_known_key] failed to open file %s as known keys file | return %d | errno %d", file_name,
-                      INDIGO_ERROR_CAN_NOT_OPEN_FILE, errno);
-            return INDIGO_ERROR_CAN_NOT_OPEN_FILE;
-        }
-        fp = fdopen(file_descriptor, "r+");
-        if (!fp) {
-            log_error("[edit_known_key] failed to open file %s as known keys file | return %d | errno %d", file_name,
-                      INDIGO_ERROR_CAN_NOT_OPEN_FILE, errno);
-            close(file_descriptor);
-            return INDIGO_ERROR_CAN_NOT_OPEN_FILE;
-        }
-    }
-    else {
-        fp = fopen(file_name, "r+");
-        if (!fp) {
-            log_error("[edit_known_key] failed to open file %s as known keys file | return %d | errno %d", file_name,
-                      INDIGO_ERROR_CAN_NOT_OPEN_FILE, errno);
-            return INDIGO_ERROR_CAN_NOT_OPEN_FILE;
-        }
-    }
-
-    fseek(fp, 0, SEEK_SET);
-    while (1) {
-        ret = fread(&known_key, sizeof(known_key_t), 1, fp);
-        if (ret != 1) {
-            // well this is an error
-            fclose(fp);
-            log_error("[edit_known_key] error reading from known key file | return %d | errno %d", INDIGO_ERROR, errno);
-            return INDIGO_ERROR;
-        }
-        if (memcmp(key, known_key.key, crypto_sign_PUBLICKEYBYTES) == 0) {
-            fseek(fp, -((long)sizeof(uint64_t)), SEEK_CUR);
-            ret = fwrite(&status, sizeof(uint64_t), 1, fp);
-            if (ret != 1) {
-                fclose(fp);
-                log_error("[edit_known_key] failed to write known key status to file | return %d | errno %d",
-                          INDIGO_ERROR, errno);
-                return INDIGO_ERROR;
-            }
-            break;
-        }
-    }
-    fclose(fp);
-    return 0;
-}
 int get_source_dir(char path[PATH_MAX])
 {
 #ifdef _WIN32
@@ -444,4 +277,868 @@ void remove_path_sep(char *path, ssize_t max_len)
             path[idx] = path[idx] == '/' ? '-' : path[idx];
         }
     }
+}
+
+int open_database()
+{
+    char xpath [PATH_MAX] = {0};
+    int ret;
+
+    ret = get_source_dir(xpath);
+    if (!ret) {
+        return -1;
+    }
+
+    strcat(xpath, "/"INDIGO_DATABASE_DIR"/"INDIGO_DATABASE_FILE_NAME);
+
+    ret = sqlite3_open(xpath, &database);
+    if (ret != SQLITE_OK) {
+        log_error("[open_database] open_database failed to open database | return -1");
+        close_database();
+        return -1;
+    }
+    return 0;
+}
+
+void close_database()
+{
+    sqlite3_close(database);
+}
+
+inline void database_lock()
+{
+    pthread_mutex_lock(&database_mutex);
+}
+inline void database_unlock()
+{
+    pthread_mutex_unlock(&database_mutex);
+}
+
+int ensure_database_tables()
+{
+    int ret;
+    char *err_msg = NULL;
+    const char *sql_query =
+                        "CREATE TABLE IF NOT EXISTS devices ("
+                            "id BLOB PRIMARY KEY NOT NULL "
+                                "CHECK (typeof(id) = 'blob' AND length(id) = 32), "
+                            "username TEXT NOT NULL, "
+                            "trust INTEGER NOT NULL, "
+                            "last_seen INTEGER NOT NULL, "
+                            "files_sent INTEGER NOT NULL, "
+                            "files_received INTEGER NOT NULL "
+                        ") WITHOUT ROWID;";
+
+    database_lock();
+
+    ret = sqlite3_exec(database, sql_query, NULL, NULL, &err_msg);
+
+    database_unlock();
+
+    if (ret != SQLITE_OK) {
+        log_error("[ensure_database_tables] failed to run SQL query : %s", err_msg ? err_msg : "error was null");
+        sqlite3_free(err_msg);
+        return -1;
+    }
+
+    return 0;
+}
+
+int device_exists(const unsigned char id[crypto_sign_PUBLICKEYBYTES])
+{
+    int ret;
+    sqlite3_stmt *stmt;
+    char found = 0;
+    const char *sql_query =
+        "SELECT 1 FROM devices "
+        "WHERE id = ?1";
+
+    database_lock();
+
+    ret = sqlite3_prepare_v2(database, sql_query, -1, &stmt, 0);
+    if (ret != SQLITE_OK) {
+        log_error("[device_exists] Failed to prepare statement: %s", sqlite3_errmsg(database));
+        database_unlock();
+        return -1;
+    }
+
+    ret = sqlite3_bind_blob(stmt, 1, id, crypto_sign_PUBLICKEYBYTES, SQLITE_STATIC);
+    if (ret != SQLITE_OK) {
+        log_error("[device_exists] Failed to bind statement: %s", sqlite3_errmsg(database));
+        sqlite3_finalize(stmt);
+        database_unlock();
+        return -1;
+    }
+
+    ret = sqlite3_step(stmt);
+    if (ret == SQLITE_ROW) {
+        found = 1;
+    }
+    else if (ret != SQLITE_DONE) {
+        log_error("[device_exists] sql query failed: %s", sqlite3_errmsg(database));
+        sqlite3_finalize(stmt);
+        database_unlock();
+        return -1;
+    }
+
+    sqlite3_finalize(stmt);
+
+    database_unlock();
+
+    return found;
+}
+
+int get_device_username(char username[MAX_USERNAME_LEN * sizeof(uint32_t) + 1],
+    unsigned char id[crypto_sign_PUBLICKEYBYTES])
+{
+    int ret;
+    sqlite3_stmt *stmt;
+    const char *stored_username = NULL;
+    const char *sql_query =
+        "SELECT username FROM devices "
+        "WHERE id = ?1";
+
+    database_lock();
+
+    ret = sqlite3_prepare_v2(database, sql_query, -1, &stmt, 0);
+    if (ret != SQLITE_OK) {
+        log_error("[get_device_username] Failed to prepare statement: %s", sqlite3_errmsg(database));
+        database_unlock();
+        return -1;
+    }
+
+    ret = sqlite3_bind_blob(stmt, 1, id, crypto_sign_PUBLICKEYBYTES, SQLITE_STATIC);
+    if (ret != SQLITE_OK) {
+        log_error("[get_device_username] Failed to bind statement: %s", sqlite3_errmsg(database));
+        sqlite3_finalize(stmt);
+        database_unlock();
+        return -1;
+    }
+
+    ret = sqlite3_step(stmt);
+    if (ret == SQLITE_ROW) {
+        stored_username = (const char *)sqlite3_column_text(stmt, 0);
+        if (stored_username == NULL) {
+            log_error("[get_device_username] username is null: %s", sqlite3_errmsg(database));
+            sqlite3_finalize(stmt);
+            database_unlock();
+            return -1;
+        }
+
+        strncpy(username, stored_username, MAX_USERNAME_LEN * sizeof(uint32_t));
+        username[MAX_USERNAME_LEN * sizeof(uint32_t)] = '\0';
+    }
+    else if (ret == SQLITE_DONE) {
+        log_warn("[get_device_username] device does not exist");
+        sqlite3_finalize(stmt);
+        database_unlock();
+        return 1;
+    }
+    else {
+        log_error("[get_device_username] sql query failed: %s", sqlite3_errmsg(database));
+        sqlite3_finalize(stmt);
+        database_unlock();
+        return -1;
+    }
+
+    sqlite3_finalize(stmt);
+
+    database_unlock();
+
+    return 0;
+}
+
+int get_device_trust(uint64_t *trust, unsigned char id[crypto_sign_PUBLICKEYBYTES])
+{
+    int ret;
+    sqlite3_stmt *stmt;
+    char found = 0;
+    const char *sql_query =
+        "SELECT trust FROM devices "
+        "WHERE id = ?1";
+
+    if (!trust || !id) {
+        log_error("[get_device_trust] out parameter is null, wrong usage");
+        return -1;
+    }
+
+    database_lock();
+
+    ret = sqlite3_prepare_v2(database, sql_query, -1, &stmt, 0);
+    if (ret != SQLITE_OK) {
+        log_error("[get_device_trust] Failed to prepare statement: %s", sqlite3_errmsg(database));
+        database_unlock();
+        return -1;
+    }
+
+    ret = sqlite3_bind_blob(stmt, 1, id, crypto_sign_PUBLICKEYBYTES, SQLITE_STATIC);
+    if (ret != SQLITE_OK) {
+        log_error("[get_device_trust] Failed to bind statement: %s", sqlite3_errmsg(database));
+        sqlite3_finalize(stmt);
+        database_unlock();
+        return -1;
+    }
+
+    ret = sqlite3_step(stmt);
+    if (ret == SQLITE_ROW) {
+        *trust = sqlite3_column_int64(stmt, 0);
+    }
+    else if (ret == SQLITE_DONE) {
+        log_warn("[get_device_trust] device does not exist");
+        sqlite3_finalize(stmt);
+        database_unlock();
+        return 1;
+    }
+    else {
+        log_error("[get_device_trust] sql query failed: %s", sqlite3_errmsg(database));
+        sqlite3_finalize(stmt);
+        database_unlock();
+        return -1;
+    }
+
+    sqlite3_finalize(stmt);
+
+    database_unlock();
+
+    return 0;
+}
+
+int get_device_timestamp(uint64_t *timestamp, unsigned char id[crypto_sign_PUBLICKEYBYTES])
+{
+    int ret;
+    sqlite3_stmt *stmt;
+    char found = 0;
+    const char *sql_query =
+        "SELECT trust FROM devices "
+        "WHERE id = ?1";
+
+    if (!timestamp || !id) {
+        log_error("[get_device_trust] out parameter is null, wrong usage");
+        return -1;
+    }
+
+    database_lock();
+
+    ret = sqlite3_prepare_v2(database, sql_query, -1, &stmt, 0);
+    if (ret != SQLITE_OK) {
+        log_error("[get_device_trust] Failed to prepare statement: %s", sqlite3_errmsg(database));
+        database_unlock();
+        return -1;
+    }
+
+    ret = sqlite3_bind_blob(stmt, 1, id, crypto_sign_PUBLICKEYBYTES, SQLITE_STATIC);
+    if (ret != SQLITE_OK) {
+        log_error("[get_device_trust] Failed to bind statement: %s", sqlite3_errmsg(database));
+        sqlite3_finalize(stmt);
+        database_unlock();
+        return -1;
+    }
+
+    ret = sqlite3_step(stmt);
+    if (ret == SQLITE_ROW) {
+        *timestamp = sqlite3_column_int64(stmt, 0);
+    }
+    else if (ret == SQLITE_DONE) {
+        log_warn("[get_device_trust] device does not exist");
+        sqlite3_finalize(stmt);
+        database_unlock();
+        return 1;
+    }
+    else {
+        log_error("[get_device_trust] sql query failed: %s", sqlite3_errmsg(database));
+        sqlite3_finalize(stmt);
+        database_unlock();
+        return -1;
+    }
+
+    sqlite3_finalize(stmt);
+
+    database_unlock();
+
+    return 0;
+}
+int get_device_files_sent(uint64_t *count, unsigned char id[crypto_sign_PUBLICKEYBYTES])
+{
+    int ret;
+    sqlite3_stmt *stmt;
+    char found = 0;
+    const char *sql_query =
+        "SELECT trust FROM devices "
+        "WHERE id = ?1";
+
+    if (!count || !id) {
+        log_error("[get_device_trust] out parameter is null, wrong usage");
+        return -1;
+    }
+
+    database_lock();
+
+    ret = sqlite3_prepare_v2(database, sql_query, -1, &stmt, 0);
+    if (ret != SQLITE_OK) {
+        log_error("[get_device_trust] Failed to prepare statement: %s", sqlite3_errmsg(database));
+        database_unlock();
+        return -1;
+    }
+
+    ret = sqlite3_bind_blob(stmt, 1, id, crypto_sign_PUBLICKEYBYTES, SQLITE_STATIC);
+    if (ret != SQLITE_OK) {
+        log_error("[get_device_trust] Failed to bind statement: %s", sqlite3_errmsg(database));
+        sqlite3_finalize(stmt);
+        database_unlock();
+        return -1;
+    }
+
+    ret = sqlite3_step(stmt);
+    if (ret == SQLITE_ROW) {
+        *count = sqlite3_column_int64(stmt, 0);
+    }
+    else if (ret == SQLITE_DONE) {
+        log_warn("[get_device_trust] device does not exist");
+        sqlite3_finalize(stmt);
+        database_unlock();
+        return 1;
+    }
+    else {
+        log_error("[get_device_trust] sql query failed: %s", sqlite3_errmsg(database));
+        sqlite3_finalize(stmt);
+        database_unlock();
+        return -1;
+    }
+
+    sqlite3_finalize(stmt);
+
+    database_unlock();
+
+    return 0;
+}
+int get_devices_files_received(uint64_t *count, unsigned char id[crypto_sign_PUBLICKEYBYTES])
+{
+    int ret;
+    sqlite3_stmt *stmt;
+    char found = 0;
+    const char *sql_query =
+        "SELECT trust FROM devices "
+        "WHERE id = ?1";
+
+    if (!count || !id) {
+        log_error("[get_device_trust] out parameter is null, wrong usage");
+        return -1;
+    }
+
+    database_lock();
+
+    ret = sqlite3_prepare_v2(database, sql_query, -1, &stmt, 0);
+    if (ret != SQLITE_OK) {
+        log_error("[get_device_trust] Failed to prepare statement: %s", sqlite3_errmsg(database));
+        database_unlock();
+        return -1;
+    }
+
+    ret = sqlite3_bind_blob(stmt, 1, id, crypto_sign_PUBLICKEYBYTES, SQLITE_STATIC);
+    if (ret != SQLITE_OK) {
+        log_error("[get_device_trust] Failed to bind statement: %s", sqlite3_errmsg(database));
+        sqlite3_finalize(stmt);
+        database_unlock();
+        return -1;
+    }
+
+    ret = sqlite3_step(stmt);
+    if (ret == SQLITE_ROW) {
+        *count = sqlite3_column_int64(stmt, 0);
+    }
+    else if (ret == SQLITE_DONE) {
+        log_warn("[get_device_trust] device does not exist");
+        sqlite3_finalize(stmt);
+        database_unlock();
+        return 1;
+    }
+    else {
+        log_error("[get_device_trust] sql query failed: %s", sqlite3_errmsg(database));
+        sqlite3_finalize(stmt);
+        database_unlock();
+        return -1;
+    }
+
+    sqlite3_finalize(stmt);
+
+    database_unlock();
+
+    return 0;
+}
+
+int set_device_username(char username[MAX_USERNAME_LEN * sizeof(uint32_t) + 1], unsigned char id[crypto_sign_PUBLICKEYBYTES])
+{
+    int ret;
+    sqlite3_stmt *stmt;
+    const char *stored_username = NULL;
+    const char *sql_query =
+        "UPDATE devices "
+        "SET username = ?1"
+        "WHERE id = ?2";
+
+    if (!username || !id) {
+        log_error("[set_device_trust] out parameter is null, wrong usage");
+        return -1;
+    }
+    username[MAX_USERNAME_LEN * sizeof(uint32_t)] = '\0';
+
+    database_lock();
+
+    ret = sqlite3_prepare_v2(database, sql_query, -1, &stmt, 0);
+    if (ret != SQLITE_OK) {
+        log_error("[set_device_username] Failed to prepare statement: %s", sqlite3_errmsg(database));
+        database_unlock();
+        return -1;
+    }
+
+    ret = sqlite3_bind_text(stmt, 1, username, -1, SQLITE_STATIC);
+    if (ret != SQLITE_OK) {
+        log_error("[set_device_username] Failed to bind statement: %s", sqlite3_errmsg(database));
+        sqlite3_finalize(stmt);
+        database_unlock();
+        return -1;
+    }
+
+    ret = sqlite3_bind_blob(stmt, 2, id, crypto_sign_PUBLICKEYBYTES, SQLITE_STATIC);
+    if (ret != SQLITE_OK) {
+        log_error("[set_device_username] Failed to bind statement: %s", sqlite3_errmsg(database));
+        sqlite3_finalize(stmt);
+        database_unlock();
+        return -1;
+    }
+
+    ret = sqlite3_step(stmt);
+    if (ret != SQLITE_DONE) {
+        log_warn("[set_device_username] query failed: %s", sqlite3_errmsg(database));
+        sqlite3_finalize(stmt);
+        database_unlock();
+        return -1;
+    }
+
+    sqlite3_finalize(stmt);
+
+    database_unlock();
+
+    return 0;
+}
+
+int set_device_trust(uint64_t trust, unsigned char id[crypto_sign_PUBLICKEYBYTES])
+{
+    int ret;
+    sqlite3_stmt *stmt;
+    const char *sql_query =
+        "UPDATE devices "
+        "SET trust = ?1"
+        "WHERE id = ?2";
+
+    if (!trust || !id) {
+        log_error("[set_device_trust] out parameter is null, wrong usage");
+        return -1;
+    }
+
+    database_lock();
+
+    ret = sqlite3_prepare_v2(database, sql_query, -1, &stmt, 0);
+    if (ret != SQLITE_OK) {
+        log_error("[set_device_trust] Failed to prepare statement: %s", sqlite3_errmsg(database));
+        database_unlock();
+        return -1;
+    }
+
+    ret = sqlite3_bind_int64(stmt, 1, (sqlite_int64)trust);
+    if (ret != SQLITE_OK) {
+        log_error("[set_device_trust] Failed to bind statement: %s", sqlite3_errmsg(database));
+        sqlite3_finalize(stmt);
+        database_unlock();
+        return -1;
+    }
+
+    ret = sqlite3_bind_blob(stmt, 2, id, crypto_sign_PUBLICKEYBYTES, SQLITE_STATIC);
+    if (ret != SQLITE_OK) {
+        log_error("[set_device_trust] Failed to bind statement: %s", sqlite3_errmsg(database));
+        sqlite3_finalize(stmt);
+        database_unlock();
+        return -1;
+    }
+
+    ret = sqlite3_step(stmt);
+    if (ret != SQLITE_DONE) {
+        log_warn("[set_device_trust] query failed: %s", sqlite3_errmsg(database));
+        sqlite3_finalize(stmt);
+        database_unlock();
+        return -1;
+    }
+
+    sqlite3_finalize(stmt);
+
+    database_unlock();
+
+    return 0;
+}
+int set_device_timestamp(uint64_t timestamp, unsigned char id[crypto_sign_PUBLICKEYBYTES])
+{
+    int ret;
+    sqlite3_stmt *stmt;
+    const char *sql_query =
+        "UPDATE devices "
+        "SET timestamp = ?1"
+        "WHERE id = ?2";
+
+    if (!timestamp || !id) {
+        log_error("[set_device_timestamp] out parameter is null, wrong usage");
+        return -1;
+    }
+
+    database_lock();
+
+    ret = sqlite3_prepare_v2(database, sql_query, -1, &stmt, 0);
+    if (ret != SQLITE_OK) {
+        log_error("[set_device_timestamp] Failed to prepare statement: %s", sqlite3_errmsg(database));
+        database_unlock();
+        return -1;
+    }
+
+    ret = sqlite3_bind_int64(stmt, 1, (sqlite_int64)timestamp);
+    if (ret != SQLITE_OK) {
+        log_error("[set_device_timestamp] Failed to bind statement: %s", sqlite3_errmsg(database));
+        sqlite3_finalize(stmt);
+        database_unlock();
+        return -1;
+    }
+
+    ret = sqlite3_bind_blob(stmt, 2, id, crypto_sign_PUBLICKEYBYTES, SQLITE_STATIC);
+    if (ret != SQLITE_OK) {
+        log_error("[set_device_timestamp] Failed to bind statement: %s", sqlite3_errmsg(database));
+        sqlite3_finalize(stmt);
+        database_unlock();
+        return -1;
+    }
+
+    ret = sqlite3_step(stmt);
+    if (ret != SQLITE_DONE) {
+        log_warn("[set_device_timestamp] query failed: %s", sqlite3_errmsg(database));
+        sqlite3_finalize(stmt);
+        database_unlock();
+        return -1;
+    }
+
+    sqlite3_finalize(stmt);
+
+    database_unlock();
+
+    return 0;
+}
+int set_device_files_sent(uint64_t count, unsigned char id[crypto_sign_PUBLICKEYBYTES])
+{
+    int ret;
+    sqlite3_stmt *stmt;
+    const char *sql_query =
+        "UPDATE devices "
+        "SET files_sent = ?1"
+        "WHERE id = ?2";
+
+    if (!count || !id) {
+        log_error("[set_device_files_sent] out parameter is null, wrong usage");
+        return -1;
+    }
+
+    database_lock();
+
+    ret = sqlite3_prepare_v2(database, sql_query, -1, &stmt, 0);
+    if (ret != SQLITE_OK) {
+        log_error("[set_device_files_sent] Failed to prepare statement: %s", sqlite3_errmsg(database));
+        database_unlock();
+        return -1;
+    }
+
+    ret = sqlite3_bind_int64(stmt, 1, (sqlite_int64)count);
+    if (ret != SQLITE_OK) {
+        log_error("[set_device_files_sent] Failed to bind statement: %s", sqlite3_errmsg(database));
+        sqlite3_finalize(stmt);
+        database_unlock();
+        return -1;
+    }
+
+    ret = sqlite3_bind_blob(stmt, 2, id, crypto_sign_PUBLICKEYBYTES, SQLITE_STATIC);
+    if (ret != SQLITE_OK) {
+        log_error("[set_device_files_sent] Failed to bind statement: %s", sqlite3_errmsg(database));
+        sqlite3_finalize(stmt);
+        database_unlock();
+        return -1;
+    }
+
+    ret = sqlite3_step(stmt);
+    if (ret != SQLITE_DONE) {
+        log_warn("[set_device_files_sent] query failed: %s", sqlite3_errmsg(database));
+        sqlite3_finalize(stmt);
+        database_unlock();
+        return -1;
+    }
+
+    sqlite3_finalize(stmt);
+
+    database_unlock();
+
+    return 0;
+}
+int set_devices_files_received(uint64_t count, unsigned char id[crypto_sign_PUBLICKEYBYTES])
+{
+    int ret;
+    sqlite3_stmt *stmt;
+    const char *sql_query =
+        "UPDATE devices "
+        "SET files_received = ?1"
+        "WHERE id = ?2";
+
+    if (!count || !id) {
+        log_error("[set_devices_files_received] out parameter is null, wrong usage");
+        return -1;
+    }
+
+    database_lock();
+
+    ret = sqlite3_prepare_v2(database, sql_query, -1, &stmt, 0);
+    if (ret != SQLITE_OK) {
+        log_error("[set_devices_files_received] Failed to prepare statement: %s", sqlite3_errmsg(database));
+        database_unlock();
+        return -1;
+    }
+
+    ret = sqlite3_bind_int64(stmt, 1, (sqlite_int64)count);
+    if (ret != SQLITE_OK) {
+        log_error("[set_devices_files_received] Failed to bind statement: %s", sqlite3_errmsg(database));
+        sqlite3_finalize(stmt);
+        database_unlock();
+        return -1;
+    }
+
+    ret = sqlite3_bind_blob(stmt, 2, id, crypto_sign_PUBLICKEYBYTES, SQLITE_STATIC);
+    if (ret != SQLITE_OK) {
+        log_error("[set_devices_files_received] Failed to bind statement: %s", sqlite3_errmsg(database));
+        sqlite3_finalize(stmt);
+        database_unlock();
+        return -1;
+    }
+
+    ret = sqlite3_step(stmt);
+    if (ret != SQLITE_DONE) {
+        log_warn("[set_devices_files_received] query failed: %s", sqlite3_errmsg(database));
+        sqlite3_finalize(stmt);
+        database_unlock();
+        return -1;
+    }
+
+    sqlite3_finalize(stmt);
+
+    database_unlock();
+
+    return 0;
+}
+
+int increment_device_files_sent(unsigned char id[crypto_sign_PUBLICKEYBYTES])
+{
+    int ret;
+    sqlite3_stmt *stmt;
+    const char *sql_query =
+        "UPDATE devices "
+        "SET files_sent = files_sent + 1"
+        "WHERE id = ?1";
+
+    if (!id) {
+        log_error("[increment_device_files_sent] out parameter is null, wrong usage");
+        return -1;
+    }
+
+    database_lock();
+
+    ret = sqlite3_prepare_v2(database, sql_query, -1, &stmt, 0);
+    if (ret != SQLITE_OK) {
+        log_error("[increment_device_files_sent] Failed to prepare statement: %s", sqlite3_errmsg(database));
+        database_unlock();
+        return -1;
+    }
+
+    ret = sqlite3_bind_blob(stmt, 1, id, crypto_sign_PUBLICKEYBYTES, SQLITE_STATIC);
+    if (ret != SQLITE_OK) {
+        log_error("[increment_device_files_sent] Failed to bind statement: %s", sqlite3_errmsg(database));
+        sqlite3_finalize(stmt);
+        database_unlock();
+        return -1;
+    }
+
+    ret = sqlite3_step(stmt);
+    if (ret != SQLITE_DONE) {
+        log_warn("[increment_device_files_sent] query failed: %s", sqlite3_errmsg(database));
+        sqlite3_finalize(stmt);
+        database_unlock();
+        return -1;
+    }
+
+    sqlite3_finalize(stmt);
+
+    database_unlock();
+
+    return 0;
+}
+int increment_devices_files_received(unsigned char id[crypto_sign_PUBLICKEYBYTES])
+{
+    int ret;
+    sqlite3_stmt *stmt;
+    const char *sql_query =
+        "UPDATE devices "
+        "SET files_received = files_received + 1"
+        "WHERE id = ?1";
+
+    if (!id) {
+        log_error("[increment_devices_files_received] out parameter is null, wrong usage");
+        return -1;
+    }
+
+    database_lock();
+
+    ret = sqlite3_prepare_v2(database, sql_query, -1, &stmt, 0);
+    if (ret != SQLITE_OK) {
+        log_error("[increment_devices_files_received] Failed to prepare statement: %s", sqlite3_errmsg(database));
+        database_unlock();
+        return -1;
+    }
+
+    ret = sqlite3_bind_blob(stmt, 1, id, crypto_sign_PUBLICKEYBYTES, SQLITE_STATIC);
+    if (ret != SQLITE_OK) {
+        log_error("[increment_devices_files_received] Failed to bind statement: %s", sqlite3_errmsg(database));
+        sqlite3_finalize(stmt);
+        database_unlock();
+        return -1;
+    }
+
+    ret = sqlite3_step(stmt);
+    if (ret != SQLITE_DONE) {
+        log_warn("[increment_devices_files_received] query failed: %s", sqlite3_errmsg(database));
+        sqlite3_finalize(stmt);
+        database_unlock();
+        return -1;
+    }
+
+    sqlite3_finalize(stmt);
+
+    database_unlock();
+
+    return 0;
+}
+
+int insert_device(unsigned char id[crypto_sign_PUBLICKEYBYTES],
+                  char username[MAX_USERNAME_LEN * sizeof(uint32_t) + 1],
+                  uint64_t trust)
+{
+    int ret;
+    sqlite3_stmt *stmt;
+    const char *sql_query =
+        "INSERT INTO devices "
+        "(id,username,trust,last_seen,files_sent,files_received)"
+        "VALUES (?1,?2,?3,?4,0,0)";
+
+    if (!trust || !id || !username) {
+        log_error("[insert_device] out parameter is null, wrong usage");
+        return -1;
+    }
+
+    username[MAX_USERNAME_LEN * sizeof(uint32_t)] = '\0';
+
+    database_lock();
+
+    ret = sqlite3_prepare_v2(database, sql_query, -1, &stmt, 0);
+    if (ret != SQLITE_OK) {
+        log_error("[insert_device] Failed to prepare statement: %s", sqlite3_errmsg(database));
+        database_unlock();
+        return -1;
+    }
+
+    ret = sqlite3_bind_blob(stmt, 1, id, crypto_sign_PUBLICKEYBYTES, SQLITE_STATIC);
+    if (ret != SQLITE_OK) {
+        log_error("[insert_device] Failed to bind statement: %s", sqlite3_errmsg(database));
+        sqlite3_finalize(stmt);
+        database_unlock();
+        return -1;
+    }
+
+    ret = sqlite3_bind_text(stmt, 2, username, -1, SQLITE_STATIC);
+    if (ret != SQLITE_OK) {
+        log_error("[insert_device] Failed to bind statement: %s", sqlite3_errmsg(database));
+        sqlite3_finalize(stmt);
+        database_unlock();
+        return -1;
+    }
+
+    ret = sqlite3_bind_int64(stmt, 3, (sqlite_int64)trust);
+    if (ret != SQLITE_OK) {
+        log_error("[insert_device] Failed to bind statement: %s", sqlite3_errmsg(database));
+        sqlite3_finalize(stmt);
+        database_unlock();
+        return -1;
+    }
+
+    ret = sqlite3_bind_int64(stmt, 4, (sqlite_int64)time(NULL));
+    if (ret != SQLITE_OK) {
+        log_error("[insert_device] Failed to bind statement: %s", sqlite3_errmsg(database));
+        sqlite3_finalize(stmt);
+        database_unlock();
+        return -1;
+    }
+
+    ret = sqlite3_step(stmt);
+    if (ret != SQLITE_DONE) {
+        log_error("[insert_device] query failed: %s", sqlite3_errmsg(database));
+        sqlite3_finalize(stmt);
+        database_unlock();
+        return -1;
+    }
+
+    sqlite3_finalize(stmt);
+    database_unlock();
+
+    return 0;
+
+}
+int delete_device(unsigned char id[crypto_sign_PUBLICKEYBYTES])
+{
+    int ret;
+    sqlite3_stmt *stmt;
+    const char *sql_query =
+        "DELETE FROM devices"
+        "WHERE id=?1;";
+
+    if (!id) {
+        log_error("[insert_device] out parameter is null, wrong usage");
+        return -1;
+    }
+
+    database_lock();
+
+    ret = sqlite3_prepare_v2(database, sql_query, -1, &stmt, 0);
+    if (ret != SQLITE_OK) {
+        log_error("[insert_device] Failed to prepare statement: %s", sqlite3_errmsg(database));
+        database_unlock();
+        return -1;
+    }
+
+    ret = sqlite3_bind_blob(stmt, 1, id, crypto_sign_PUBLICKEYBYTES, SQLITE_STATIC);
+    if (ret != SQLITE_OK) {
+        log_error("[insert_device] Failed to bind statement: %s", sqlite3_errmsg(database));
+        sqlite3_finalize(stmt);
+        database_unlock();
+        return -1;
+    }
+
+    ret = sqlite3_step(stmt);
+    if (ret != SQLITE_DONE) {
+        log_error("[insert_device] query failed: %s", sqlite3_errmsg(database));
+        sqlite3_finalize(stmt);
+        database_unlock();
+        return -1;
+    }
+
+    sqlite3_finalize(stmt);
+    database_unlock();
+
+    return 0;
 }

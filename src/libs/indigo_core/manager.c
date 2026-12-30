@@ -74,7 +74,6 @@ int *thread_manager(MANAGER_ARGS *args)
 
     ducktable_t *device_table = NULL;
     tree_t *file_tree = NULL;
-    tree_t *known_key_tree = NULL;
 
     // the thread args
     SEND_ARGS *send_args = NULL;
@@ -157,19 +156,6 @@ int *thread_manager(MANAGER_ARGS *args)
         goto cleanup;
     }
 
-    ret = new_tree(&known_key_tree, key_cmp, NULL, sizeof(known_key_t), BINARY_TREE_FLAG_AVL);
-    if (ret) {
-        log_error("[main] new_tree failed");
-        ret = INDIGO_ERROR_NOT_ENOUGH_MEMORY_ERROR;
-        goto cleanup;
-    }
-
-    ret = load_known_keys(known_key_tree);
-    if (ret == -1) {
-        log_error("[main] load_known_keys() failed due to invalid parameter");
-        ret = INDIGO_ERROR_INVALID_PARAM;
-        goto cleanup;
-    }
 
     ui_queue = malloc(sizeof(QUEUE));
     if (ui_queue == NULL) {
@@ -244,7 +230,7 @@ int *thread_manager(MANAGER_ARGS *args)
     memcpy(signing_pk, signing_key_pair->pub, crypto_sign_PUBLICKEYBYTES);
 
     //initialize the indigo_api
-    ret = ui_api_init(queue, send_args->queue, handler_args->queue, send_args->flag, known_key_tree);
+    ret = ui_api_init(queue, send_args->queue, handler_args->queue, send_args->flag);
     if (ret) {
         *process_return = ret;
         log_fatal("[thread_manager_thread] ui_api_init() failed");
@@ -259,7 +245,7 @@ int *thread_manager(MANAGER_ARGS *args)
     }
 
     if (create_packet_handler_thread(&handler_args, flag, ui_queue, send_args->queue, send_args->flag, mempool,
-                                     device_table, known_key_tree, sockets, signing_key_pair, &tid_handler)) {
+                                     device_table, sockets, signing_key_pair, &tid_handler)) {
         *process_return = INDIGO_ERROR_NOT_ENOUGH_MEMORY_ERROR;
         log_error("[thread_manager_thread] packet handler thread creation failed | return %d", INDIGO_ERROR_NOT_ENOUGH_MEMORY_ERROR);
         goto cleanup;
@@ -550,7 +536,6 @@ int *thread_manager(MANAGER_ARGS *args)
 
     free_ducktable(device_table);
     free_tree(file_tree);
-    free_tree(known_key_tree);
 
     sodium_mprotect_readwrite(signing_key_pair);
     sodium_memzero(signing_key_pair, sizeof(signing_key_pair_t));
@@ -679,7 +664,6 @@ cleanup:
 
     free_ducktable(device_table);
     free_tree(file_tree);
-    free_tree(known_key_tree);
 
     sodium_mprotect_readwrite(signing_key_pair);
     sodium_memzero(signing_key_pair, sizeof(signing_key_pair_t));
@@ -917,9 +901,8 @@ int create_interface_updater_thread(INTERFACE_UPDATE_ARGS **args, int port, uint
 }
 
 int create_packet_handler_thread(PACKET_HANDLER_ARGS **args, EFLAG *wake_mngr, QUEUE *ui_queue, QUEUE *send_queue,
-                                 EFLAG *send_flag, mempool_t *mempool, ducktable_t *device_tree,
-                                 tree_t *known_keys_tree, socket_ll *sockets, signing_key_pair_t *keypair,
-                                 pthread_t *tid)
+                                 EFLAG *send_flag, mempool_t *mempool, ducktable_t *device_tree, socket_ll *sockets,
+                                 signing_key_pair_t *keypair, pthread_t *tid)
 {
 
     pthread_t thread;
@@ -968,7 +951,6 @@ int create_packet_handler_thread(PACKET_HANDLER_ARGS **args, EFLAG *wake_mngr, Q
     handler_args->wake = wake_mngr;
     handler_args->flag = flag;
     handler_args->device_table = device_tree;
-    handler_args->known_keys_tree = known_keys_tree;
     handler_args->sockets = sockets;
     handler_args->send_flag = send_flag;
     handler_args->ui_queue = ui_queue;

@@ -27,8 +27,12 @@ SOFTWARE.
 extern "C" {
 #endif
 
+#include <sqlite3.h>
 #include <indigo_types.h>
 #include <binary_tree.h>
+#include <pthread.h>
+
+#define INDIGO_DEVICES_TABLE "devices"
 
 /*THIS LIBRARY CONTAINS ALL FUNCTIONS AND TYPES CONCERNING USER AND PROGRAM DATA MANAGEMENT*/
 
@@ -47,22 +51,39 @@ typedef struct settings_t {
 int load_settings(settings_t *settings);
 int set_settings(settings_t *settings, uint64_t option, void *value);
 
-/*KNOWN PUBLIC KEYS FUNCTIONS*/
-// load all keys that have been verified, and trusted or deemed dangerous, in the past.
-int load_known_keys(tree_t *known_keys);
-// save the given key in the keys file with the given status
-int save_known_key(unsigned char key[crypto_sign_PUBLICKEYBYTES], uint64_t status);
-// insert the key in the tree without entering it to the key file
-int insert_known_key(tree_t *known_keys, unsigned char key[crypto_sign_PUBLICKEYBYTES], uint64_t status);
-// insert and save the key and status, to the tree and key file respectively
-int ins_known_key(tree_t *known_keys, unsigned char key[crypto_sign_PUBLICKEYBYTES], uint64_t status);
-// edit a key value
-int edit_known_key(tree_t *known_keys, unsigned char key[crypto_sign_PUBLICKEYBYTES], uint64_t status);
+/*THE FUNCTIONS BELLOW ARE THE DATABASE REPLACEMENT FOR THE FUNCTIONS ABOVE*/
 
-static FORCE_INLINE int key_cmp(void *k1, void *k2)
-{
-    return memcmp(((known_key_t *)k1)->key, ((known_key_t *)k2)->key, crypto_sign_PUBLICKEYBYTES);
-}
+int open_database();
+void close_database();
+
+void database_lock();
+void database_unlock();
+
+int ensure_database_tables();
+
+
+int device_exists(const unsigned char id[crypto_sign_PUBLICKEYBYTES]);
+
+int get_device_username(char username[MAX_USERNAME_LEN * sizeof(uint32_t) + 1], unsigned char id[crypto_sign_PUBLICKEYBYTES]);
+int get_device_trust(uint64_t *trust, unsigned char id[crypto_sign_PUBLICKEYBYTES]);
+int get_device_timestamp(uint64_t *timestamp, unsigned char id[crypto_sign_PUBLICKEYBYTES]);
+int get_device_files_sent(uint64_t *count, unsigned char id[crypto_sign_PUBLICKEYBYTES]);
+int get_devices_files_received(uint64_t *count, unsigned char id[crypto_sign_PUBLICKEYBYTES]);
+
+int set_device_username(char username[MAX_USERNAME_LEN * sizeof(uint32_t) + 1], unsigned char id[crypto_sign_PUBLICKEYBYTES]);
+int set_device_trust(uint64_t trust, unsigned char id[crypto_sign_PUBLICKEYBYTES]);
+int set_device_timestamp(uint64_t timestamp, unsigned char id[crypto_sign_PUBLICKEYBYTES]);
+int set_device_files_sent(uint64_t count, unsigned char id[crypto_sign_PUBLICKEYBYTES]);
+int set_devices_files_received(uint64_t count, unsigned char id[crypto_sign_PUBLICKEYBYTES]);
+
+int increment_device_files_sent(unsigned char id[crypto_sign_PUBLICKEYBYTES]);
+int increment_devices_files_received(unsigned char id[crypto_sign_PUBLICKEYBYTES]);
+
+int insert_device(unsigned char id[crypto_sign_PUBLICKEYBYTES],
+                  char username[MAX_USERNAME_LEN * sizeof(uint32_t) + 1],
+                  uint64_t trust);
+int delete_device(unsigned char id[crypto_sign_PUBLICKEYBYTES]);
+
 
 /*PATH UTILS*/
 int get_source_dir(char path[PATH_MAX]);

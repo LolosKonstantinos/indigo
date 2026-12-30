@@ -39,7 +39,6 @@ static QUEUE *_Atomic tmp_manager_queue;
 static QUEUE *_Atomic tmp_send_queue;
 static QUEUE *_Atomic tmp_packet_handler_queue;
 static EFLAG *_Atomic tmp_send_flag;
-static tree_t *_Atomic tmp_known_keys;
 
 static pthread_once_t init_control = PTHREAD_ONCE_INIT;
 static atomic_char is_initialized = 0;
@@ -50,7 +49,6 @@ typedef struct {
     QUEUE *send_queue;
     QUEUE *packet_handler_queue;
     EFLAG *send_flag;
-    tree_t *known_keys;
 
     indigo_remote_device_t *remote_devices;
     _Atomic size_t remote_device_count;
@@ -87,7 +85,6 @@ static void init(void)
     ui_api_data->send_queue = atomic_load(&tmp_send_queue);
     ui_api_data->packet_handler_queue = atomic_load(&tmp_packet_handler_queue);
     ui_api_data->send_flag = atomic_load(&tmp_send_flag);
-    ui_api_data->known_keys = atomic_load(&tmp_known_keys);
 
     ui_api_data->remote_devices = NULL;
     atomic_store(&ui_api_data->remote_device_count, 0);
@@ -110,15 +107,13 @@ static void init(void)
     atomic_store(&is_initialized, 1);
 }
 
-int ui_api_init(QUEUE *manager_queue, QUEUE *send_queue, QUEUE *packet_handler_queue, EFLAG *send_flag,
-                tree_t *known_keys)
+int ui_api_init(QUEUE *manager_queue, QUEUE *send_queue, QUEUE *packet_handler_queue, EFLAG *send_flag)
 {
 
     atomic_store(&tmp_manager_queue, manager_queue);
     atomic_store(&tmp_send_queue, send_queue);
     atomic_store(&tmp_packet_handler_queue, packet_handler_queue);
     atomic_store(&tmp_send_flag, send_flag);
-    atomic_store(&tmp_known_keys, known_keys);
 
     pthread_once(&init_control, init);
 
@@ -399,7 +394,7 @@ int register_remote_device_status(unsigned char id[crypto_sign_PUBLICKEYBYTES], 
         default: return -1;
     }
 
-    if (edit_known_key(ui_api_data->known_keys,id,status)) return -1;
+    if (set_device_trust(status, id)) return -1;
 
     return 0;
 }

@@ -203,10 +203,10 @@ static void print_option_help(diplomat_in_option_t *opt)
                     if (printed) printf(" , ");
                     else printf("[ ");
 
-                    if (found_opt->input_type == DIPLOMAT_OPTION_LONG_FLAG
-                        || found_opt->input_type == DIPLOMAT_OPTION_FULL_FLAG) printf("--");
-                    printf("%s ]", saved_rules[i].long_name1);
-                    printed = 2;
+                    // if (found_opt->input_type == DIPLOMAT_OPTION_LONG_FLAG
+                    //     || found_opt->input_type == DIPLOMAT_OPTION_FULL_FLAG) printf("--");
+                    // printf("%s ]", saved_rules[i].long_name1);
+                    // printed = 2;
                 }
                 if (printed == 1) printf(" ]");
 
@@ -235,10 +235,10 @@ static void print_option_help(diplomat_in_option_t *opt)
                     if (printed) printf(" , ");
                     else printf("[ ");
 
-                    if (found_opt->input_type == DIPLOMAT_OPTION_LONG_FLAG
-                        || found_opt->input_type == DIPLOMAT_OPTION_FULL_FLAG) printf("--");
-                    printf("%s ]", saved_rules[i].long_name2);
-                    printed = 2;
+                    // if (found_opt->input_type == DIPLOMAT_OPTION_LONG_FLAG
+                    //     || found_opt->input_type == DIPLOMAT_OPTION_FULL_FLAG) printf("--");
+                    // printf("%s ]", saved_rules[i].long_name2);
+                    // printed = 2;
                 }
                 if (printed == 1) printf(" ]");
 
@@ -343,15 +343,15 @@ int diplomat_add_option(const char *option_text, const char *long_name, const ch
     if (opt) return 1;
 
     if (is_valid_input_type(input_type) == 0 || is_valid_output_type(output_type) == 0) return 1;
-    option.input_type = input_type;
+    // option.input_type = input_type;
     option.output_type = output_type;
 
-    //check if the option is valid
-    if (!option.long_name && option.short_name == '\0') return 1;
-    if (option.input_type == DIPLOMAT_OPTION_SHORT_FLAG && (option.short_name == '\0' || option.long_name)) return 1;
-    if (option.input_type == DIPLOMAT_OPTION_LONG_FLAG && (option.short_name != '\0' || !option.long_name)) return 1;
-    if (option.input_type == DIPLOMAT_OPTION_FULL_FLAG && (option.short_name == '\0' || !option.long_name)) return 1;
-    if (option.input_type == DIPLOMAT_OPTION_COMMAND   && (option.short_name != '\0' || !option.long_name)) return 1;
+    // //check if the option is valid
+    // if (!option.long_name && option.short_name == '\0') return 1;
+    // if (option.input_type == DIPLOMAT_OPTION_SHORT_FLAG && (option.short_name == '\0' || option.long_name)) return 1;
+    // if (option.input_type == DIPLOMAT_OPTION_LONG_FLAG && (option.short_name != '\0' || !option.long_name)) return 1;
+    // if (option.input_type == DIPLOMAT_OPTION_FULL_FLAG && (option.short_name == '\0' || !option.long_name)) return 1;
+    // if (option.input_type == DIPLOMAT_OPTION_COMMAND   && (option.short_name != '\0' || !option.long_name)) return 1;
 
     //we cannot accept empty string
     if (option.long_name && strlen(option.long_name) < 1) return 1;
@@ -442,7 +442,7 @@ static void init_diplomat_out_option(diplomat_out_option_t *out_option,diplomat_
         out_option->long_name = NULL;
     }
     out_option->short_name = in_option->short_name;
-    out_option->input_type = in_option->input_type;
+    // out_option->input_type = in_option->input_type;
     out_option->output_type = in_option->output_type;
 
     out_option->data = flag_data;
@@ -502,7 +502,7 @@ static int str_is_int(char *str)
 }
 static int str_is_float(const char *str)
 {
-    char *ret;
+    const char *ret;
     size_t len = strlen(str);
     if (len < 2) return 0;
     ret = strchr(str, '.');

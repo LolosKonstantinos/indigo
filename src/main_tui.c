@@ -80,6 +80,10 @@ int main(int argc, char *argv[])
 
     if (sodium_init() == -1) return INDIGO_ERROR_SODIUM_ERROR;
 
+    open_database();
+
+    atexit(close_database);
+
 #ifdef _WIN32
     ret = WSAStartup(MAKEWORD(2, 2), &wsaData);
     if (ret != 0) {

@@ -8,7 +8,6 @@
 //Initialize the indigo API.
 // This function should be called before any thread tried to interact with the API.
 // Subsequent calls to this function do not have any effect.
-int ui_api_init(QUEUE *manager_queue, QUEUE *send_queue, QUEUE *packet_handler_queue, EFLAG *send_flag,
-                tree_t *known_keys);
+int ui_api_init(QUEUE *manager_queue, QUEUE *send_queue, QUEUE *packet_handler_queue, EFLAG *send_flag);
 
 #endif // INDIGO_INDIGO_PRIVATE_API_H

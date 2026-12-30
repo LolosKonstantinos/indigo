@@ -96,7 +96,6 @@ int *packet_handler_thread(PACKET_HANDLER_ARGS *args)
 
     Q_FILE_SENDING_REQUEST *fwd = NULL;
 
-    tree_t *known_keys_tree = NULL;
     ducktable_t *dev_table = NULL;
 
     char username[MAX_USERNAME_LEN * sizeof(uint32_t) + 1] = {0};
@@ -123,7 +122,6 @@ int *packet_handler_thread(PACKET_HANDLER_ARGS *args)
     }
     *process_return = 0;
 
-    known_keys_tree = args->known_keys_tree;
     dev_table = args->device_table;
 
     // the less the private key is exposed the better, we copy the public key since it is frequently used
@@ -179,7 +177,7 @@ int *packet_handler_thread(PACKET_HANDLER_ARGS *args)
 
                 // check if the packet is encrypted
                 if (packet->magic_number == MAGIC_NUMBER_2) {
-                    ret = ducktable_retrieve(dev_table, (char *)(packet->id),&rdev);
+                    ret = ducktable_retrieve(dev_table, (char *)(packet->id), &rdev);
                     if (ret == 0) {
                         // we cant decrypt a packet from a device we don't know
 
@@ -213,13 +211,13 @@ int *packet_handler_thread(PACKET_HANDLER_ARGS *args)
                 switch (packet_header.pac_type) {
                     case MSG_INIT_PACKET:
                         log_info("[packet_handler_thread] received init packet");
-                        ret = init_packet_routine(packet, packet_info, dev_table, xsr_tree, known_keys_tree, username,
-                                                  args->sign_keys, args->sockets, args->flag);
+                        ret = init_packet_routine(packet, packet_info, dev_table, xsr_tree, username, args->sign_keys,
+                                                  args->sockets, args->flag);
                         break;
                     case MSG_SIGNING_REQUEST:
                         log_debug("[packet_handler_thread] received signing request");
-                        ret = signing_request_routine(packet, packet_info, dev_table, xsr_tree, known_keys_tree,
-                                                      args->sign_keys, args->sockets, args->flag);
+                        ret = signing_request_routine(packet, packet_info, dev_table, xsr_tree, args->sign_keys,
+                                                      args->sockets, args->flag);
                         break;
 
                     case MSG_SIGNING_RESPONSE:
@@ -499,7 +497,7 @@ int *packet_handler_thread(PACKET_HANDLER_ARGS *args)
             time_diff = timespec_diff(&curr_time , &(found_session->timestamp));
             if (timespec_cmp(&time_diff, &ts_ms)>=0) {
                 //find the device and free the device id set
-                ret = ducktable_access(dev_table, (char *)found_session->session_id.pk, (void**)&found_rdev);
+                ret = ducktable_access(dev_table, (char *)found_session->session_id.pk, (void **)&found_rdev);
                 if (ret == 1) {
                     set_remove(found_rdev->fid_set, found_session->session_id.serial);
                 }
@@ -671,7 +669,7 @@ int create_server_session(Q_FILE_SENDING_REQUEST *fwd, ducktable_t *dev_table, d
     session.session_id.serial = file_sending_response_data.serial;
     memcpy(session.session_id.pk, fwd->id, crypto_sign_PUBLICKEYBYTES);
 
-    ret = ducktable_insert(session_table,(char *)&session);
+    ret = ducktable_insert(session_table, (char *)&session);
     if (ret) {
         log_error("[create_server_session] session insert failed");
         goto cleanup;
@@ -711,7 +709,7 @@ int create_client_session(const packet_t *const packet, const packet_info_t *con
 
     // check if the peer is in the device tree (if they are not, we shouldn't create a session)
     ducktable_lock(dev_table);
-    ret = ducktable_retrieve(dev_table, (char *)(packet->id),(char *)&rdev);
+    ret = ducktable_retrieve(dev_table, (char *)(packet->id), (char *)&rdev);
     if (ret == 0) {
         log_error("[create_client_session] device not found");
         return 1;
@@ -763,14 +761,13 @@ cleanup:
 }
 
 int init_packet_routine(packet_t *packet, packet_info_t *packet_info, ducktable_t *dev_table, tree_t *xsr_tree,
-                        tree_t *known_keys_tree, char username[MAX_USERNAME_LEN * sizeof(uint32_t) + 1],
-                        signing_key_pair_t *signing_keys, socket_ll *sockets, EFLAG *flag)
+                        char username[MAX_USERNAME_LEN * sizeof(uint32_t) + 1], signing_key_pair_t *signing_keys,
+                        socket_ll *sockets, EFLAG *flag)
 {
     int ret;
     uint64_t curr_time;
     remote_device_t rdev;
     remote_device_t *found_rdev;
-    known_key_t known_key;
     xsr_t xsr = {0};
     signing_request_data_t signing_request_data;
     char tmp_username[MAX_USERNAME_LEN * sizeof(uint32_t) + 1];
@@ -796,6 +793,10 @@ int init_packet_routine(packet_t *packet, packet_info_t *packet_info, ducktable_
         return 1;
     }
 
+    //sanitize username
+    memcpy(tmp_username, ((init_packet_data_t *)packet->data)->username, MAX_USERNAME_LEN * sizeof(wchar_t));
+    sanitize_username(tmp_username);
+
     // search in the tree
     ducktable_lock(dev_table);
     ret = ducktable_access(dev_table, (char *)packet->id, (void **)&found_rdev);
@@ -805,8 +806,6 @@ int init_packet_routine(packet_t *packet, packet_info_t *packet_info, ducktable_
         found_rdev->ip = packet_info->address.sin_addr.s_addr;
         found_rdev->port = packet_info->address.sin_port;
         // copy the username
-        memcpy(tmp_username, ((init_packet_data_t *)packet->data)->username, MAX_USERNAME_LEN * sizeof(wchar_t));
-        sanitize_username(tmp_username);
         log_debug("[init_packet_routine] found device with username %s", tmp_username);
         memcpy(found_rdev->username, tmp_username, MAX_USERNAME_LEN * sizeof(uint32_t));
 
@@ -833,14 +832,15 @@ int init_packet_routine(packet_t *packet, packet_info_t *packet_info, ducktable_
     sanitize_username(tmp_username);
     memcpy(rdev.username, tmp_username, MAX_USERNAME_LEN * sizeof(uint32_t));
 
-    memcpy(known_key.key, rdev.peer_pk, crypto_sign_PUBLICKEYBYTES);
-    if (known_keys_tree->search(known_keys_tree, &known_key)) {
+    if (device_exists(rdev.peer_pk)) {
+        uint64_t trust = 0;
         log_debug("[init_packet_routine] key was found");
-        rdev.dev_state_flag |= known_key.status;
+        get_device_trust(&trust,rdev.peer_pk);
+        rdev.dev_state_flag |= trust;
     }
     else {
         log_debug("[init_packet_routine] key not found thus inserted");
-        ins_known_key(known_keys_tree, known_key.key, KNOWN_KEY_STATUS_UNKNOWN);
+        insert_device(rdev.peer_pk, tmp_username, KNOWN_KEY_STATUS_UNKNOWN);
         rdev.dev_state_flag |= KNOWN_KEY_STATUS_UNKNOWN;
     }
 
@@ -904,7 +904,7 @@ int init_packet_routine(packet_t *packet, packet_info_t *packet_info, ducktable_
 }
 
 int signing_request_routine(packet_t *packet, packet_info_t *packet_info, ducktable_t *dev_table, tree_t *xsr_tree,
-                            tree_t *known_keys_tree, signing_key_pair_t *signing_keys, socket_ll *sockets, EFLAG *flag)
+                            signing_key_pair_t *signing_keys, socket_ll *sockets, EFLAG *flag)
 {
     int ret;
     uint64_t curr_time;
@@ -916,7 +916,6 @@ int signing_request_routine(packet_t *packet, packet_info_t *packet_info, duckta
     remote_device_t rdev;
     remote_device_t *found_rdev;
     char tmp_username[MAX_USERNAME_LEN * sizeof(uint32_t) + 1];
-    known_key_t known_key;
 
     // validate the public key
     ret =
@@ -978,14 +977,17 @@ int signing_request_routine(packet_t *packet, packet_info_t *packet_info, duckta
             sanitize_username(tmp_username);
             memcpy(rdev.username, tmp_username, MAX_USERNAME_LEN * sizeof(uint32_t));
 
-            memcpy(known_key.key, rdev.peer_pk, crypto_sign_PUBLICKEYBYTES);
-            if (known_keys_tree->search(known_keys_tree, &known_key)) {
+            if (device_exists(rdev.peer_pk)) {
+                uint64_t trust = 0;
                 log_debug("[packet_handler_thread] key was found");
-                rdev.dev_state_flag |= known_key.status;
+                if (get_device_trust(&trust, rdev.peer_pk) == 0)
+                    rdev.dev_state_flag |= trust;
+                else
+                    rdev.dev_state_flag |= KNOWN_KEY_STATUS_UNKNOWN;
             }
             else {
                 log_debug("[packet_handler_thread] key not found thus inserted");
-                ins_known_key(known_keys_tree, known_key.key, KNOWN_KEY_STATUS_UNKNOWN);
+                insert_device(rdev.peer_pk,tmp_username,KNOWN_KEY_STATUS_UNKNOWN);
                 rdev.dev_state_flag |= KNOWN_KEY_STATUS_UNKNOWN;
             }
 
