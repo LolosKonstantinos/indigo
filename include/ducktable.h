@@ -146,6 +146,7 @@ int ducktable_rehash(ducktable_t *ducktable);
  * if thread safe behavior is needed
  * lock the ducktable before creating the iterator
  * and unlock when you have freed the iterator.
+ *
  * IMPORTANT: DO NOT call any ducktable function,
  *            other than the iterator functions,
  *            while iterating though the table.
