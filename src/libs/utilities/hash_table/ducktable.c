@@ -251,12 +251,18 @@ ducktable_t *new_ducktable(int key_size, int key_offset, int data_size, uint64_t
     return ducktable;
 }
 
+static FORCE_INLINE void zero_user_data(ducktable_t *ducktable)
+{
+    sodium_memzero(ducktable->data, ducktable->data_size * BLOCK_SIZE * get_block_count(ducktable->hash_bits));
+}
+
 void free_ducktable(ducktable_t *restrict ducktable)
 {
     if (!ducktable) return;
 
     sodium_memzero(ducktable->seed,crypto_shorthash_KEYBYTES);
     free(ducktable->blocks);
+    zero_user_data(ducktable);
     free(ducktable->data);
     pthread_mutex_destroy(&ducktable->mutex);
     free(ducktable);
@@ -272,12 +278,16 @@ static int expand_ducktable(ducktable_t *const restrict ducktable)
     size_t allocation_size = 0;
     uint16_t candidate_bit_map = 0;
     uint16_t occupied_bit_map = 0;
+    size_t old_data_size = 0;
     void *key;
     const uint64_t empty_block = byte_pattern_64(BLOCK_EMPTY);
     uint64_t block_count = 1;
 
     if (!ducktable) return DT_ERROR;
     if (ducktable->hash_bits >= 57) return DT_FULL;
+
+    old_data_size = get_block_count(ducktable->hash_bits) * BLOCK_SIZE * ducktable->data_size;
+
     ++(ducktable->hash_bits);
 
     block_count = get_block_count(ducktable->hash_bits);
@@ -358,14 +368,20 @@ static int expand_ducktable(ducktable_t *const restrict ducktable)
         }
     }
 
+    //zero data in old table
+    sodium_memzero(ducktable->data,old_data_size);
+
     free(key);
     //reuse key as a temporary pointer
     key = ducktable->blocks;
     ducktable->blocks = new_blocks;
     free(key);
+
     key = ducktable->data;
     ducktable->data = new_table;
     free(key);
+
+    ducktable->dead_count = 0;
 
     return DT_OK;
 }
@@ -510,6 +526,37 @@ int ducktable_access(ducktable_t *restrict ducktable, const char *key, void **da
     return DT_NOT_FOUND;
 }
 
+static int needs_reconstruction(uint64_t dead_count, uint64_t bucket_count, uint64_t block_count)
+{
+    uint64_t res_add;
+    uint64_t res_mul;
+    if (__builtin_add_overflow(dead_count, bucket_count, &res_add)) {
+        return DT_YES;
+    }
+    if (__builtin_mul_overflow(block_count*BLOCK_SIZE, 7, &res_mul)) {
+        res_mul = ((block_count*BLOCK_SIZE)/8) * 7;
+    }
+    else {
+        res_mul /= 8;
+    }
+
+    return res_add >= res_mul;
+}
+
+static int needs_rehash(uint64_t bucket_count, uint64_t block_count)
+{
+    uint64_t res_mul;
+
+    if (__builtin_mul_overflow(block_count * BLOCK_SIZE, 25, &res_mul)) {
+        res_mul = ((block_count*BLOCK_SIZE)/32) * 25;
+    }
+    else {
+        res_mul /= 32;
+    }
+
+    return bucket_count <= res_mul;
+}
+
 int ducktable_insert(ducktable_t *const restrict ducktable, const char *data)
 {
     uint64_t hash_val;
@@ -517,7 +564,6 @@ int ducktable_insert(ducktable_t *const restrict ducktable, const char *data)
     uint64_t hb;
     bit_mask_t candidate_bit_map = 0;
     uint64_t block_count;
-    bit_mask_t empty_bit_map;
 
     if (!ducktable || !data) return DT_ERROR;
 
@@ -525,23 +571,21 @@ int ducktable_insert(ducktable_t *const restrict ducktable, const char *data)
 
     block_count = get_block_count(ducktable->hash_bits);
 
-    //check if we need to resize
-    if ( ducktable->bucket_count * 8 >= block_count*BLOCK_SIZE * 7) {
-        // we need to resize
-        const int ret = expand_ducktable(ducktable);
-        if (ret != DT_OK) {
-            return ret;
+    if (needs_reconstruction(ducktable->dead_count,ducktable->bucket_count, block_count)){
+        int ret;
+        if (needs_rehash(ducktable->bucket_count,block_count)){
+            // we need to re-hash
+            ret = ducktable_rehash(ducktable);
         }
-        //update block_count since it hash changed (it got doubled)
-        block_count = get_block_count(ducktable->hash_bits);
-    }
+        else {
+            // we need to resize
+            ret = expand_ducktable(ducktable);
+        }
 
-    if (ducktable->dead_count * 4 > block_count*BLOCK_SIZE * 3) {
-        // we need to re-hash
-        const int ret = ducktable_rehash(ducktable);
         if (ret != DT_OK) {
             return ret;
         }
+
         block_count = get_block_count(ducktable->hash_bits);
     }
 
@@ -554,7 +598,6 @@ int ducktable_insert(ducktable_t *const restrict ducktable, const char *data)
         //check if the block has empty cells.
         //if there is at least one empty that means it was never inserted
         candidate_bit_map = get_bit_map(ducktable->blocks + (hb + i)%block_count, BLOCK_EMPTY);
-        empty_bit_map = candidate_bit_map;
         //tomb stones are usable too
         candidate_bit_map |= get_bit_map(ducktable->blocks + (hb + i)%block_count, BLOCK_DEAD);
         if (candidate_bit_map) {
@@ -565,14 +608,16 @@ int ducktable_insert(ducktable_t *const restrict ducktable, const char *data)
                 +(((hb + i)%block_count)*BLOCK_SIZE + idx)*(ducktable->data_size)
                 ,data,ducktable->data_size);
 
+            //check if we wrote on a dead cell
+            if (ducktable->blocks[(hb + i)%block_count].block_bytes[idx] == BLOCK_DEAD) {
+                --(ducktable->dead_count);
+            }
+
+            //put the short hash in the block cell
             ducktable->blocks[(hb + i)%block_count].block_bytes[idx] = hs;
 
             ++(ducktable->bucket_count);
 
-            //check if we wrote on a dead cell
-            if (first_on_bit_64(empty_bit_map) < idx) {
-                --(ducktable->dead_count);
-            }
             return DT_OK;
         }
     }
@@ -612,9 +657,16 @@ int ducktable_remove(ducktable_t *const restrict ducktable, const char *key)
                 //if the block already has an empty cell we write empty instead of dead
                 //this is because the existing empty cell was enough to stop a search
                 const uint16_t empty_bit_map = get_bit_map(ducktable->blocks+ (hb + i)%block_count, BLOCK_EMPTY);
-                //just edit the block. You don't need to erase data
+                //edit the block
                 ducktable->blocks[(hb + i)%block_count]
                 .block_bytes[first_on_bit_64(candidate_bit_map)]= empty_bit_map?BLOCK_EMPTY:BLOCK_DEAD;
+
+                //erase the data
+                sodium_memzero(ducktable->data
+                    + ((hb + i)%block_count*BLOCK_SIZE +first_on_bit_64(candidate_bit_map))
+                    * ducktable->data_size,
+                    ducktable->data_size);
+
                 --(ducktable->bucket_count);
                 if (empty_bit_map == 0) {
                     ++ducktable->dead_count;
@@ -647,220 +699,48 @@ void ducktable_unlock(ducktable_t *restrict ducktable)
 
 int ducktable_insert_ts(ducktable_t *ducktable, const char *data)
 {
-    uint64_t hash_val;
-    char hs;
-    uint64_t hb;
-    uint16_t candidate_bit_map = 0;
-    uint64_t block_count;
+    int ret = DT_OK;
 
     if (!ducktable || !data) return DT_ERROR;
     pthread_mutex_lock(&ducktable->mutex);
-
-    if (ducktable_search(ducktable, data + ducktable->key_offset) == DT_FOUND) {
-        pthread_mutex_unlock(&ducktable->mutex);
-        return DT_EXISTS;
-    }
-
-    block_count = get_block_count(ducktable->hash_bits);
-
-    //check if we need to resize
-    //we don't allow completely full tables since this hurts search performance
-    if ( ducktable->bucket_count * 8 >= block_count*BLOCK_SIZE * 7) {
-        // we need to resize
-        const int ret = expand_ducktable(ducktable);
-        if (ret != 0) {
-            pthread_mutex_unlock(&ducktable->mutex);
-            return ret;
-        }
-        //update the block_count since it has changed
-        block_count = get_block_count(ducktable->hash_bits);
-    }
-
-    hash_val = hash_fn(ducktable,data + ducktable->key_offset, ducktable->key_size);
-    hs = get_hs(hash_val);
-    hb = get_hb(hash_val, ducktable->hash_bits);
-
-    //do a modified search
-    for (uint64_t i = 0; i < block_count; i++) {
-        //check if the block has empty cells.
-        //if there is at least one empty that means it was never inserted
-        candidate_bit_map = get_bit_map(ducktable->blocks + (hb + i)%block_count, BLOCK_EMPTY);
-        candidate_bit_map |= get_bit_map(ducktable->blocks + (hb + i)%block_count, BLOCK_DEAD);
-        if (candidate_bit_map) {
-            // we found an empty slot thus we insert it here
-            const char idx = first_on_bit_64(candidate_bit_map);
-
-            memcpy(ducktable->data
-                +(((hb + i)%block_count)*BLOCK_SIZE + idx)*(ducktable->data_size)
-                ,data,ducktable->data_size);
-
-            ducktable->blocks[(hb + i)%block_count].block_bytes[idx] = hs;
-
-            ++(ducktable->bucket_count);
-            pthread_mutex_unlock(&ducktable->mutex);
-            return DT_OK;
-        }
-    }
+    ret = ducktable_insert(ducktable, data);
     pthread_mutex_unlock(&ducktable->mutex);
-
-    //nothing was inserted
-    return DT_ERROR;
+    return ret;
 }
 
 int ducktable_remove_ts(ducktable_t *ducktable, const char *key)
 {
-    uint64_t hash_val;
-    char hs;
-    uint64_t hb;
-    uint16_t candidate_bit_map = 0;
-    uint64_t block_count;
+    int ret = DT_OK;
 
     if (!ducktable || !key) return DT_ERROR;
 
     pthread_mutex_lock(&ducktable->mutex);
-
-    hash_val = hash_fn(ducktable,key, ducktable->key_size);
-    hs = get_hs(hash_val);
-    hb = get_hb(hash_val, ducktable->hash_bits);
-    block_count = get_block_count(ducktable->hash_bits);
-
-    //for every block
-    for (uint64_t i = 0; i < block_count; i++) {
-        //create the bit map
-        candidate_bit_map = get_bit_map(ducktable->blocks + ((hb + i) % block_count), hs);
-
-        //check every matching item in the block
-        while (candidate_bit_map != 0) {
-            if (memcmp(key,
-                ducktable->data +
-                (((hb + i)%block_count)*BLOCK_SIZE /*move to the block*/
-                +first_on_bit_64(candidate_bit_map)) /*move to the elements in the block*/
-                *(ducktable->data_size) + ducktable->key_offset,
-                ducktable->key_size) == 0)
-            {
-                //just edit the block. You don't need to erase data
-                ducktable->blocks[(hb + i)%block_count]
-                .block_bytes[first_on_bit_64(candidate_bit_map)]= BLOCK_DEAD;
-                --(ducktable->bucket_count);
-
-                pthread_mutex_unlock(&ducktable->mutex);
-                return DT_OK;
-            }
-            //we checked this one so we turn of the respective bit
-            candidate_bit_map &= (0xfffe)<<first_on_bit_64(candidate_bit_map);
-        }
-        //check if the block has empty cells.
-        //if there is at least one empty that means it was never inserted
-        if (get_bit_map(ducktable->blocks + (hb + i)%block_count, BLOCK_EMPTY)) {
-            pthread_mutex_unlock(&ducktable->mutex);
-            return DT_NOT_EXISTS;
-        }
-    }
+    ret = ducktable_remove(ducktable, key);
     pthread_mutex_unlock(&ducktable->mutex);
-    return DT_NOT_EXISTS;
+    return ret;
 }
 
 int ducktable_search_ts(ducktable_t *ducktable, const char *key)
 {
-    uint64_t hash_val;
-    char hs;
-    uint64_t hb;
-    uint16_t candidate_bit_map = 0;
-    uint64_t block_count;
-
+    int ret = DT_OK;
     if (!ducktable || !key) return DT_ERROR;
 
     pthread_mutex_lock(&ducktable->mutex);
-
-    hash_val = hash_fn(ducktable,key, ducktable->key_size);
-    hs = get_hs(hash_val);
-    hb = get_hb(hash_val, ducktable->hash_bits);
-    block_count = get_block_count(ducktable->hash_bits);
-
-    //for every block
-    for (uint64_t i = 0; i < block_count; i++) {
-        //create the bit map
-        candidate_bit_map = get_bit_map(ducktable->blocks + ((hb + i) % block_count), hs);
-
-        //check every matching item in the block
-        while (candidate_bit_map != 0) {
-            if (memcmp(key,
-                ducktable->data +
-                (((hb + i)%block_count)*BLOCK_SIZE /*move to the block*/
-                +first_on_bit_64(candidate_bit_map)) /*move to the elements in the block*/
-                *(ducktable->data_size) + ducktable->key_offset,
-                ducktable->key_size) == 0)
-            {
-                pthread_mutex_unlock(&ducktable->mutex);
-                return DT_FOUND;
-            }
-            //we checked this one so we turn of the respective bit
-            candidate_bit_map &= (0xfffe)<<first_on_bit_64(candidate_bit_map);
-        }
-        //check if the block has empty cells.
-        //if there is at least one empty that means it was never inserted
-        if (get_bit_map(ducktable->blocks + (hb + i)%block_count, BLOCK_EMPTY)) {
-            pthread_mutex_unlock(&ducktable->mutex);
-            return DT_NOT_FOUND;
-        }
-    }
+    ret = ducktable_search(ducktable, key);
     pthread_mutex_unlock(&ducktable->mutex);
-    return DT_NOT_FOUND;
+    return ret;
 }
 
 int ducktable_retrieve_ts(ducktable_t *ducktable, const char *key, void *data)
 {
-    uint64_t hash_val;
-    char hs;
-    uint64_t hb;
-    uint16_t candidate_bit_map = 0;
-    uint64_t block_count;
+    int ret = DT_OK;
 
     if (!ducktable || !key || !data) return DT_ERROR;
 
     pthread_mutex_lock(&ducktable->mutex);
-
-    hash_val = hash_fn(ducktable,key, ducktable->key_size);
-    hs = get_hs(hash_val);
-    hb = get_hb(hash_val, ducktable->hash_bits);
-    block_count = get_block_count(ducktable->hash_bits);
-
-    //for every block
-    for (uint64_t i = 0; i < block_count; i++) {
-        //create the bit map
-        candidate_bit_map = get_bit_map(ducktable->blocks + ((hb + i) % block_count), hs);
-
-        //check every matching item in the block
-        while (candidate_bit_map != 0) {
-            if (memcmp(key,
-                ducktable->data +
-                (((hb + i)%block_count) * BLOCK_SIZE /*move to the block*/
-                +first_on_bit_64(candidate_bit_map)) /*move to the elements in the block*/
-                *(ducktable->data_size) + ducktable->key_offset,
-                ducktable->key_size) == 0)
-            {
-                //copy the data part to return it to the user
-                memcpy(data,
-                   ducktable->data +
-                       (((hb + i)%block_count)*BLOCK_SIZE +first_on_bit_64(candidate_bit_map))
-                       *(ducktable->data_size),
-                       ducktable->data_size);
-
-                pthread_mutex_unlock(&ducktable->mutex);
-                return DT_FOUND;
-            }
-            //we checked this one so we turn of the respective bit
-            candidate_bit_map &= (0xfffe)<<first_on_bit_64(candidate_bit_map);
-        }
-        //check if the block has empty cells.
-        //if there is at least one empty that means it was never inserted
-        if (get_bit_map(ducktable->blocks + (hb + i)%block_count, BLOCK_EMPTY)) {
-            pthread_mutex_unlock(&ducktable->mutex);
-            return DT_NOT_FOUND;
-        }
-    }
+    ret = ducktable_retrieve(ducktable, key, data);
     pthread_mutex_unlock(&ducktable->mutex);
-    return DT_NOT_FOUND;
+    return ret;
 }
 
 int ducktable_rehash(ducktable_t *ducktable)
@@ -874,10 +754,13 @@ int ducktable_rehash(ducktable_t *ducktable)
     size_t allocation_size = 0;
     uint16_t candidate_bit_map = 0;
     uint16_t occupied_bit_map = 0;
+    size_t old_data_size = 0;
     void *key;
     const uint64_t empty_block = byte_pattern_64(BLOCK_EMPTY);
 
     if (!ducktable) return DT_ERROR;
+
+    old_data_size = ducktable->data_size * get_block_count(ducktable->hash_bits) * BLOCK_SIZE;
 
     //allocate new data array and re-hash the whole table
     block_count = get_block_count(ducktable->hash_bits);
@@ -953,18 +836,30 @@ int ducktable_rehash(ducktable_t *ducktable)
             }
         }
     }
+    //zero old table data
+    sodium_memzero(ducktable->data, old_data_size);
+
     free(key);
     //reuse key as a temporary pointer
     key = ducktable->blocks;
     ducktable->blocks = new_blocks;
     free(key);
+
     key = ducktable->data;
     ducktable->data = new_table;
     free(key);
 
+    ducktable->dead_count = 0;
+
     return DT_OK;
 }
 
+static FORCE_INLINE bit_mask_t get_occupied_bit_map(block_t *block)
+{
+    bit_mask_t bit_map = get_bit_map(block,BLOCK_EMPTY);
+    bit_map |= get_bit_map(block,BLOCK_DEAD);
+    return ~bit_map;
+}
 
 int new_ducktable_iterator(ducktable_t *ducktable,ducktable_iterator_t **iterator)
 {
@@ -975,7 +870,7 @@ int new_ducktable_iterator(ducktable_t *ducktable,ducktable_iterator_t **iterato
 
     block_count = get_block_count(ducktable->hash_bits);
 
-    ducktable_iterator_t *iter = malloc(sizeof(ducktable_iterator_t));
+    ducktable_iterator_t *iter = calloc(1,sizeof(ducktable_iterator_t));
     if (!iter) return DT_ERROR;
 
     iter->ducktable = ducktable;
@@ -983,14 +878,9 @@ int new_ducktable_iterator(ducktable_t *ducktable,ducktable_iterator_t **iterato
     //find the first block with occupied cells.
     //for every block create a bit map
     for (uint64_t i = 0; i < block_count; i++) {
-        bit_map = get_bit_map(ducktable->blocks + i,BLOCK_EMPTY);
-        bit_map |= get_bit_map(ducktable->blocks + i,BLOCK_DEAD);
-        bit_map = ~bit_map;
-
+        bit_map = get_occupied_bit_map(ducktable->blocks + i);
         if (bit_map) {
-            iter->curr_block_idx = i;
             iter->block_idx = i;
-            iter->curr_idx = first_on_bit_64(bit_map);
             iter->bit_mask = bit_map;
             iter->has_current = 0;
             *iterator = iter;
@@ -1029,9 +919,7 @@ int ducktable_has_next(ducktable_iterator_t *iterator)
     }
 
     for (uint64_t i = iterator->block_idx + 1; i < get_block_count(ducktable->hash_bits); i++) {
-        bit_map = get_bit_map(ducktable->blocks + i,BLOCK_EMPTY);
-        bit_map |= get_bit_map(ducktable->blocks + i,BLOCK_DEAD);
-        bit_map = ~bit_map;
+        bit_map = get_occupied_bit_map(ducktable->blocks + i);
         if (bit_map) {
             iterator->block_idx = i;
             iterator->bit_mask = bit_map;
@@ -1039,7 +927,6 @@ int ducktable_has_next(ducktable_iterator_t *iterator)
         }
     }
 
-    iterator->has_current = 0;
     return DT_NO;
 }
 
@@ -1049,14 +936,16 @@ void *ducktable_next(ducktable_iterator_t *iterator)
     uint64_t block_count;
     bit_mask_t bit_map;
 
-    if (!iterator || iterator->has_current) return NULL;
+    if (!iterator) return NULL;
     ducktable = iterator->ducktable;
-    block_count = get_block_count(ducktable->hash_bits);
 
+    block_count = get_block_count(ducktable->hash_bits);
 
     if (iterator->bit_mask != 0) {
         //get the index of the current item
         iterator->curr_idx = first_on_bit_64(iterator->bit_mask);
+        //update the current block
+        iterator->curr_block_idx = iterator->block_idx;
         //update the bit masks
         iterator->bit_mask = iterator->bit_mask & turn_off_bit_n_mask_64(iterator->curr_idx);
         //state that there is a current item
@@ -1066,9 +955,7 @@ void *ducktable_next(ducktable_iterator_t *iterator)
     }
 
     for (uint64_t i = iterator->block_idx + 1; i < block_count; i++) {
-        bit_map = get_bit_map(ducktable->blocks + i,BLOCK_EMPTY);
-        bit_map |= get_bit_map(ducktable->blocks + i,BLOCK_DEAD);
-        bit_map = ~bit_map;
+        bit_map = get_occupied_bit_map(ducktable->blocks + i);
         if (bit_map) {
             iterator->block_idx = i;
             iterator->curr_block_idx = i;
@@ -1079,6 +966,7 @@ void *ducktable_next(ducktable_iterator_t *iterator)
         }
     }
 
+    //in this case we return null and the internal indexes may not point to valid addresses
     iterator->has_current = 0;
     return NULL;
 }
@@ -1088,7 +976,8 @@ int ducktable_iterator_remove_current(ducktable_iterator_t *iterator)
     ducktable_t *ducktable;
     bit_mask_t bit_map;
     bit_mask_t empty_bit_map;
-    if (!iterator || !iterator->has_current || iterator->ducktable->bucket_count <= 0) return DT_ERROR;
+
+    if (!iterator || iterator->has_current == 0 || iterator->ducktable->bucket_count <= 0) return DT_ERROR;
     ducktable = iterator->ducktable;
 
     //if the MSB is raised then we can not remove something that is not there
@@ -1097,6 +986,12 @@ int ducktable_iterator_remove_current(ducktable_iterator_t *iterator)
 
     empty_bit_map = get_bit_map(ducktable->blocks + iterator->curr_block_idx,BLOCK_EMPTY);
     ducktable->blocks[iterator->curr_block_idx].block_bytes[iterator->curr_idx] = empty_bit_map?BLOCK_EMPTY:BLOCK_DEAD;
+
+    sodium_memzero(ducktable->data
+        +(iterator->curr_block_idx * BLOCK_SIZE + iterator->curr_idx)
+        * ducktable->data_size,
+        ducktable->data_size);
+
     --(ducktable->bucket_count);
     if (empty_bit_map == 0) {
         ++ducktable->dead_count;
@@ -1106,20 +1001,16 @@ int ducktable_iterator_remove_current(ducktable_iterator_t *iterator)
         iterator->bit_mask = iterator->bit_mask & turn_off_bit_n_mask_64(iterator->curr_idx);
 
     if (iterator->bit_mask != 0) {
-        iterator->curr_idx = first_on_bit_64(iterator->bit_mask);
+        iterator->has_current = 0;
         return DT_OK;
     }
 
     for (uint64_t i = iterator->block_idx + 1; i < get_block_count(ducktable->hash_bits); i++) {
-        bit_map = get_bit_map(ducktable->blocks + i,BLOCK_EMPTY);
-        bit_map |= get_bit_map(ducktable->blocks + i,BLOCK_DEAD);
-        bit_map = ~bit_map;
+        bit_map = get_occupied_bit_map(ducktable->blocks + i);
         if (bit_map) {
             iterator->block_idx = i;
-            iterator->curr_block_idx = i;
-            iterator->curr_idx = first_on_bit_64(bit_map);
             iterator->bit_mask = bit_map;
-            return DT_OK;
+            break;
         }
     }
 
